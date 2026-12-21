@@ -123,6 +123,40 @@ static size_t svb_data_bytes_neon(const uint32_t *in, uint32_t length) {
   return (size_t)limit4 * 4U - (size_t)saved +
          svb_data_bytes_scalar(in + limit4, length & 3U);
 }
+
+// Same for the 0,1,2,4-byte format. Per element, bytes = 4 - saved, where
+// saved = (v <= 0xFFFF) ? clz(v) >> 3 : 0 (clz(0) is 32 on NEON).
+static size_t svb_data_bytes_0124_neon(const uint32_t *in, uint32_t length) {
+  const uint32x4_t le_ffff = vdupq_n_u32(0xFFFFU);
+  uint32x4_t acc0 = vdupq_n_u32(0U);
+  uint32x4_t acc1 = acc0;
+  uint32x4_t acc2 = acc0;
+  uint32x4_t acc3 = acc0;
+  const uint32_t limit16 = length & ~15U;
+  const uint32_t limit4 = length & ~3U;
+  uint32_t i = 0;
+  for (; i < limit16; i += 16U) {
+    const uint32x4_t v0 = vld1q_u32(in + i);
+    const uint32x4_t v1 = vld1q_u32(in + i + 4U);
+    const uint32x4_t v2 = vld1q_u32(in + i + 8U);
+    const uint32x4_t v3 = vld1q_u32(in + i + 12U);
+    acc0 = vsraq_n_u32(acc0, vandq_u32(vclzq_u32(v0), vcleq_u32(v0, le_ffff)), 3);
+    acc1 = vsraq_n_u32(acc1, vandq_u32(vclzq_u32(v1), vcleq_u32(v1, le_ffff)), 3);
+    acc2 = vsraq_n_u32(acc2, vandq_u32(vclzq_u32(v2), vcleq_u32(v2, le_ffff)), 3);
+    acc3 = vsraq_n_u32(acc3, vandq_u32(vclzq_u32(v3), vcleq_u32(v3, le_ffff)), 3);
+  }
+  for (; i < limit4; i += 4U) {
+    const uint32x4_t v = vld1q_u32(in + i);
+    acc0 = vsraq_n_u32(acc0, vandq_u32(vclzq_u32(v), vcleq_u32(v, le_ffff)), 3);
+  }
+  uint64x2_t wide = vpaddlq_u32(acc0);
+  wide = vpadalq_u32(wide, acc1);
+  wide = vpadalq_u32(wide, acc2);
+  wide = vpadalq_u32(wide, acc3);
+  const uint64_t saved = vaddvq_u64(wide);
+  return (size_t)limit4 * 4U - (size_t)saved +
+         svb_data_bytes_0124_scalar(in + limit4, length & 3U);
+}
 #endif
 
 size_t streamvbyte_compressedbytes(const uint32_t* in, uint32_t length) {
@@ -145,7 +179,11 @@ size_t streamvbyte_compressedbytes_0124(const uint32_t* in, uint32_t length) {
    // number of control bytes:
    size_t cb = (length + 3) / 4;
 
+#ifdef STREAMVBYTE_IS_ARM64
+   return cb + svb_data_bytes_0124_neon(in, length);
+#else
    return cb + svb_data_bytes_0124_scalar(in, length);
+#endif
 }
 
 
