@@ -408,60 +408,311 @@ static int aqrittests(void) {
   return 0;
 }
 
-static int compressedbytestests(void) {
-  const uint32_t *empty = 0;
+typedef size_t (*cb_fn)(const uint32_t *, uint32_t);
+typedef size_t (*enc_fn)(const uint32_t *, uint32_t, uint8_t *);
+typedef struct {
+  const char *name;
+  cb_fn cb;
+  enc_fn enc;
+  bool zero_width;
+} cb_format;
 
-  if (streamvbyte_compressedbytes(empty, 0) != 0) {
+static const uint32_t cb_boundaries[17] = {
+    0U,        1U,         0x7FU,       0x80U,       0xFFU,      0x100U,
+    0x7FFFU,   0x8000U,    0xFFFFU,     0x10000U,    0x7FFFFFU,  0x800000U,
+    0xFFFFFFU, 0x1000000U, 0x7FFFFFFFU, 0x80000000U, UINT32_MAX};
+
+static uint32_t cb_xorshift32(uint32_t *state) {
+  uint32_t x = *state;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  *state = x;
+  return x;
+}
+
+static void cb_fill_pattern(uint32_t *buf, uint32_t n, uint32_t pat) {
+  static const uint32_t const_vals[9] = {
+      0U,      1U,       0xFFU,     0x100U,    0xFFFFU,
+      0x10000U, 0xFFFFFFU, 0x1000000U, UINT32_MAX};
+  if (pat < 9U) {
+    uint32_t v = const_vals[pat];
+    for (uint32_t i = 0; i < n; i++) {
+      buf[i] = v;
+    }
+  } else if (pat == 9U) {
+    for (uint32_t i = 0; i < n; i++) {
+      buf[i] = cb_boundaries[i % 17U];
+    }
+  } else if (pat == 10U) {
+    uint32_t s = 0x9E3779B9U;
+    for (uint32_t i = 0; i < n; i++) {
+      uint32_t x = cb_xorshift32(&s);
+      uint32_t r = cb_xorshift32(&s);
+      buf[i] = x >> (r & 31U);
+    }
+  } else {
+    for (uint32_t i = 0; i < n; i++) {
+      buf[i] = (i & 1U) ? 0x10000U : 0xFFU;
+    }
+  }
+}
+
+static size_t cb_ref(const cb_format *f, const uint32_t *in, uint32_t n) {
+  if (n == 0U) {
+    return 0;
+  }
+  size_t total = ((size_t)n + 3U) / 4U;
+  if (f->zero_width) {
+    for (uint32_t i = 0; i < n; i++) {
+      uint32_t v = in[i];
+      if (v == 0U) {
+        total += 0;
+      } else if (v < (1U << 8)) {
+        total += 1;
+      } else if (v < (1U << 16)) {
+        total += 2;
+      } else {
+        total += 4;
+      }
+    }
+  } else {
+    for (uint32_t i = 0; i < n; i++) {
+      uint32_t v = in[i];
+      if (v < (1U << 8)) {
+        total += 1;
+      } else if (v < (1U << 16)) {
+        total += 2;
+      } else if (v < (1U << 24)) {
+        total += 3;
+      } else {
+        total += 4;
+      }
+    }
+  }
+  return total;
+}
+
+static bool cb_check(const cb_format *f, const uint32_t *in, uint32_t n,
+                     const char *what) {
+  size_t got = f->cb(in, n);
+  size_t ref = cb_ref(f, in, n);
+  size_t enc_bytes = 0;
+  if (n > 0U) {
+    uint8_t *enc_buf = malloc(streamvbyte_max_compressedbytes(n));
+    if (!enc_buf) {
+      printf("[compressedbytes] %s %s n=%u OOM\n", f->name, what, n);
+      return false;
+    }
+    enc_bytes = f->enc(in, n, enc_buf);
+    free(enc_buf);
+  }
+  if (got != ref || got != enc_bytes) {
+    printf("[compressedbytes] %s %s n=%u got=%zu ref=%zu enc=%zu\n", f->name,
+           what, n, got, ref, enc_bytes);
+    return false;
+  }
+  return true;
+}
+
+static bool cb_check_heap(const cb_format *f, const uint32_t *src, uint32_t n,
+                          size_t off, const char *what) {
+  size_t count = (size_t)n + off;
+  uint32_t *buf = malloc((count > 0 ? count : 1) * sizeof(uint32_t));
+  if (!buf) {
+    printf("[compressedbytes] %s %s n=%u OOM\n", f->name, what, n);
+    return false;
+  }
+  if (off > 0) {
+    memset(buf, 0xA5, off * sizeof(uint32_t));
+  }
+  if (n > 0U) {
+    memcpy(buf + off, src, (size_t)n * sizeof(uint32_t));
+  }
+  bool ok = cb_check(f, buf + off, n, what);
+  free(buf);
+  return ok;
+}
+
+static bool cb_check_guard(const cb_format *f, uint8_t *page, size_t pageSize,
+                           const uint32_t *src, uint32_t n, const char *what) {
+  uint32_t *in = (uint32_t *)(page + pageSize) - n;
+  if (n > 0U) {
+    memcpy(in, src, (size_t)n * sizeof(uint32_t));
+  }
+  return cb_check(f, in, n, what);
+}
+
+static int run_compressedbytes_suite(const cb_format *f) {
+  enum { CB_MAX_N = 100003 };
+  uint32_t *work = malloc((size_t)CB_MAX_N * sizeof(uint32_t));
+  if (!work) {
+    printf("[compressedbytes] %s OOM\n", f->name);
     return -1;
   }
 
-  uint32_t small[] = {1, 1, 1, 1};
-
-  if (streamvbyte_compressedbytes(small, 4) != (1 + (4 * 1))) {
-    return -1;
+  // 1. Null and empty inputs.
+  uint32_t dummy = 42U;
+  if (f->cb(NULL, 0U) != 0 || f->cb(&dummy, 0U) != 0) {
+    printf("[compressedbytes] %s null/empty failed\n", f->name);
+    goto fail;
   }
 
-  uint32_t big[] = {260, 260, 260, 260};
-
-  if (streamvbyte_compressedbytes(big, 4) != (1 + (4 * 2))) {
-    return -1;
+  // 2 & 7. Length x pattern sweep (includes large n=100003 for all P0-P11).
+  static const uint32_t extra_lens[8] = {511U,  512U,  513U,  1023U,
+                                         1024U, 1025U, 4099U, 100003U};
+  for (uint32_t n = 0U; n <= 260U; n++) {
+    for (uint32_t pat = 0U; pat < 12U; pat++) {
+      cb_fill_pattern(work, n, pat);
+      if (!cb_check_heap(f, work, n, 0, "sweep")) {
+        goto fail;
+      }
+    }
+  }
+  for (size_t li = 0; li < sizeof(extra_lens) / sizeof(extra_lens[0]); li++) {
+    uint32_t n = extra_lens[li];
+    for (uint32_t pat = 0U; pat < 12U; pat++) {
+      cb_fill_pattern(work, n, pat);
+      if (!cb_check_heap(f, work, n, 0, "sweep-large")) {
+        goto fail;
+      }
+    }
   }
 
-  uint32_t biggest[] = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
-
-  if (streamvbyte_compressedbytes(biggest, 4) != (1 + (4 * 4))) {
-    return -1;
+  // 3. Lane isolation.
+  static const uint32_t lane_lens[3] = {16U, 19U, 35U};
+  static const uint32_t lane_bgs[3] = {0U, UINT32_MAX, 0x100U};
+  for (size_t li = 0; li < 3; li++) {
+    uint32_t n = lane_lens[li];
+    for (size_t bgi = 0; bgi < 3; bgi++) {
+      uint32_t bg = lane_bgs[bgi];
+      for (uint32_t p = 0U; p < n; p++) {
+        for (size_t bi = 0; bi < 17; bi++) {
+          for (uint32_t i = 0U; i < n; i++) {
+            work[i] = bg;
+          }
+          work[p] = cb_boundaries[bi];
+          if (!cb_check(f, work, n, "lane")) {
+            goto fail;
+          }
+        }
+      }
+    }
   }
 
+  // 4. All-256 width-combination sweep.
+  static const uint32_t lo_1234[4] = {0U, 0x100U, 0x10000U, 0x1000000U};
+  static const uint32_t hi_1234[4] = {0xFFU, 0xFFFFU, 0xFFFFFFU, UINT32_MAX};
+  static const uint32_t lo_0124[4] = {0U, 1U, 0x100U, 0x10000U};
+  static const uint32_t hi_0124[4] = {0U, 0xFFU, 0xFFFFU, UINT32_MAX};
+  const uint32_t *bounds[2];
+  bounds[0] = f->zero_width ? lo_0124 : lo_1234;
+  bounds[1] = f->zero_width ? hi_0124 : hi_1234;
+
+  static const uint32_t quad_lens[5] = {4U, 7U, 16U, 19U, 35U};
+  for (size_t bi = 0; bi < 2; bi++) {
+    const uint32_t *vals = bounds[bi];
+    for (uint32_t key = 0U; key < 256U; key++) {
+      uint32_t quad[4];
+      for (uint32_t j = 0U; j < 4U; j++) {
+        quad[j] = vals[(key >> (2U * j)) & 3U];
+      }
+      for (size_t li = 0; li < 5; li++) {
+        uint32_t n = quad_lens[li];
+        for (uint32_t i = 0U; i < n; i++) {
+          work[i] = quad[i & 3U];
+        }
+        if (!cb_check(f, work, n, "all256-quad")) {
+          goto fail;
+        }
+      }
+    }
+    for (uint32_t key = 0U; key < 256U; key++) {
+      for (uint32_t j = 0U; j < 4U; j++) {
+        work[key * 4U + j] = vals[(key >> (2U * j)) & 3U];
+      }
+    }
+    if (!cb_check(f, work, 1024U, "all256-fwd")) {
+      goto fail;
+    }
+    for (uint32_t idx = 0U; idx < 256U; idx++) {
+      uint32_t key = 255U - idx;
+      for (uint32_t j = 0U; j < 4U; j++) {
+        work[idx * 4U + j] = vals[(key >> (2U * j)) & 3U];
+      }
+    }
+    if (!cb_check(f, work, 1024U, "all256-rev")) {
+      goto fail;
+    }
+  }
+
+  // 5. Misalignment.
+  static const uint32_t misalign_pats[2] = {9U, 10U};
+  static const uint32_t misalign_extra[2] = {64U, 127U};
+  for (size_t pi = 0; pi < 2; pi++) {
+    uint32_t pat = misalign_pats[pi];
+    for (uint32_t n = 1U; n <= 35U; n++) {
+      cb_fill_pattern(work, n, pat);
+      for (size_t off = 1; off <= 3; off++) {
+        if (!cb_check_heap(f, work, n, off, "misaligned")) {
+          goto fail;
+        }
+      }
+    }
+    for (size_t li = 0; li < 2; li++) {
+      uint32_t n = misalign_extra[li];
+      cb_fill_pattern(work, n, pat);
+      for (size_t off = 1; off <= 3; off++) {
+        if (!cb_check_heap(f, work, n, off, "misaligned")) {
+          goto fail;
+        }
+      }
+    }
+  }
+
+  // 6. Guard page.
+  size_t pageSize = 0;
+  uint8_t *page = guardedpage(&pageSize);
+  if (!page || pageSize < 260U * sizeof(uint32_t)) {
+    printf(
+        "[compressedbytes] guard pages unavailable; using exact allocations\n");
+    if (page) {
+      freeguardedpage(page, pageSize);
+      page = NULL;
+    }
+  }
+  if (page) {
+    static const uint32_t guard_pats[3] = {8U, 9U, 10U};
+    for (size_t pi = 0; pi < 3; pi++) {
+      for (uint32_t n = 1U; n <= 260U; n++) {
+        cb_fill_pattern(work, n, guard_pats[pi]);
+        if (!cb_check_guard(f, page, pageSize, work, n, "guard")) {
+          freeguardedpage(page, pageSize);
+          goto fail;
+        }
+      }
+    }
+    freeguardedpage(page, pageSize);
+  }
+
+  free(work);
   return 0;
+
+fail:
+  free(work);
+  return -1;
+}
+
+static int compressedbytestests(void) {
+  const cb_format f = {
+      "1234", streamvbyte_compressedbytes, streamvbyte_encode, false};
+  return run_compressedbytes_suite(&f);
 }
 
 static int compressedbytestests0124(void) {
-  const uint32_t *empty = 0;
-
-  if (streamvbyte_compressedbytes_0124(empty, 0) != 0) {
-    return -1;
-  }
-
-  uint32_t small[] = {0, 0, 0, 0};
-
-  if (streamvbyte_compressedbytes_0124(small, 4) != (1 + (4 * 0))) {
-    return -1;
-  }
-
-  uint32_t big[] = {260, 260, 260, 260};
-
-  if (streamvbyte_compressedbytes_0124(big, 4) != (1 + (4 * 2))) {
-    return -1;
-  }
-
-  uint32_t biggest[] = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
-
-  if (streamvbyte_compressedbytes_0124(biggest, 4) != (1 + (4 * 4))) {
-    return -1;
-  }
-
-  return 0;
+  const cb_format f = {
+      "0124", streamvbyte_compressedbytes_0124, streamvbyte_encode_0124, true};
+  return run_compressedbytes_suite(&f);
 }
 
 static bool issue42(void) {
