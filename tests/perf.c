@@ -23,6 +23,7 @@ typedef struct {
   uint8_t *compressedbuffer;
   uint32_t *recovdata;
   size_t compsize;
+  size_t cb_size;
   size_t n;
 } svb_ctx;
 
@@ -69,6 +70,17 @@ static void bench_decode_unpadded(void *ud) {
   svb_ctx *ctx = (svb_ctx *)ud;
   size_t r = streamvbyte_decode_unpadded(ctx->compressedbuffer, ctx->recovdata, (uint32_t)ctx->n);
   (void)r;
+}
+
+static void bench_compressedbytes(void *ud) {
+  svb_ctx *ctx = (svb_ctx *)ud;
+  ctx->cb_size = streamvbyte_compressedbytes(ctx->datain, (uint32_t)ctx->n);
+}
+
+static void bench_compressedbytes_0124(void *ud) {
+  svb_ctx *ctx = (svb_ctx *)ud;
+  ctx->cb_size =
+      streamvbyte_compressedbytes_0124(ctx->datain, (uint32_t)ctx->n);
 }
 
 static void print_aggregate(const char *label, size_t bytes_processed,
@@ -138,6 +150,7 @@ static void run_benchmark(const char *title, void (*fill)(uint32_t *, size_t),
   ctx.compressedbuffer = compressedbuffer;
   ctx.recovdata = recovdata;
   ctx.compsize = 0;
+  ctx.cb_size = 0;
   ctx.n = N;
 
   counters_bench_parameter params = counters_bench_parameter_default();
@@ -158,6 +171,14 @@ static void run_benchmark(const char *title, void (*fill)(uint32_t *, size_t),
   counters_event_aggregate branchy = counters_bench(bench_decode_branchy, &ctx, &params);
   print_aggregate("branchy", N * sizeof(uint32_t), &branchy, have_counters);
 
+  counters_event_aggregate cbytes_agg =
+      counters_bench(bench_compressedbytes, &ctx, &params);
+  print_aggregate("cbytes", N * sizeof(uint32_t), &cbytes_agg, have_counters);
+
+  counters_event_aggregate cb0124_agg =
+      counters_bench(bench_compressedbytes_0124, &ctx, &params);
+  print_aggregate("cb0124", N * sizeof(uint32_t), &cb0124_agg, have_counters);
+
   size_t compsize2 = streamvbyte_decode(compressedbuffer, recovdata, N);
   if (compsize != compsize2)
     printf("  compsize mismatch: %zu vs %zu\n", compsize, compsize2);
@@ -169,6 +190,17 @@ static void run_benchmark(const char *title, void (*fill)(uint32_t *, size_t),
   if (k < N)
     printf("  mismatch at %u before=%u after=%u\n", k, datain[k], recovdata[k]);
   assert(k >= N);
+
+  size_t cb = streamvbyte_compressedbytes(datain, N);
+  if (cb != compsize)
+    printf("  compressedbytes mismatch: %zu vs %zu\n", cb, compsize);
+  assert(cb == compsize);
+
+  size_t cb0124 = streamvbyte_compressedbytes_0124(datain, N);
+  size_t enc0124 = streamvbyte_encode_0124(datain, N, compressedbuffer);
+  if (cb0124 != enc0124)
+    printf("  compressedbytes_0124 mismatch: %zu vs %zu\n", cb0124, enc0124);
+  assert(cb0124 == enc0124);
 
   double ratio = (double)compsize / (double)((size_t)N * sizeof(uint32_t));
   printf("  Compressed %zu bytes down to %zu bytes (ratio = %.3f, %.2f "
@@ -191,6 +223,7 @@ static void run_delta_benchmark(const char *title,
   ctx.compressedbuffer = compressedbuffer;
   ctx.recovdata = recovdata;
   ctx.compsize = 0;
+  ctx.cb_size = 0;
   ctx.n = N;
 
   counters_bench_parameter params = counters_bench_parameter_default();
@@ -231,6 +264,39 @@ static void run_delta_benchmark(const char *title,
          8.0 * (double)compsize / (double)N);
 }
 
+static void run_compressedbytes_sizes(uint32_t *datain, int have_counters) {
+  const uint32_t sizes[] = {4, 16, 64, 1024, 50000};
+  size_t nsizes = sizeof(sizes) / sizeof(sizes[0]);
+  counters_bench_parameter params = counters_bench_parameter_default();
+
+  for (size_t i = 0; i < nsizes; ++i) {
+    uint32_t n = sizes[i];
+    srand(12345);
+    fill_log_uniform(datain, n);
+
+    svb_ctx ctx;
+    ctx.datain = datain;
+    ctx.compressedbuffer = NULL;
+    ctx.recovdata = NULL;
+    ctx.compsize = 0;
+    ctx.cb_size = 0;
+    ctx.n = n;
+
+    printf("== compressedbytes log-uniform (n=%u) ==\n", n);
+
+    counters_event_aggregate cbytes_agg =
+        counters_bench(bench_compressedbytes, &ctx, &params);
+    print_aggregate("cbytes", (size_t)n * sizeof(uint32_t), &cbytes_agg,
+                    have_counters);
+
+    counters_event_aggregate cb0124_agg =
+        counters_bench(bench_compressedbytes_0124, &ctx, &params);
+    print_aggregate("cb0124", (size_t)n * sizeof(uint32_t), &cb0124_agg,
+                    have_counters);
+    printf("\n");
+  }
+}
+
 int main(void) {
   uint32_t *datain = (uint32_t *)malloc(N * sizeof(uint32_t));
   uint8_t *compressedbuffer = (uint8_t *)malloc((size_t)N * 5);
@@ -261,6 +327,8 @@ int main(void) {
                 compressedbuffer, recovdata, have_counters);
   run_benchmark("small values [0,256) (1-byte)", fill_small, datain,
                 compressedbuffer, recovdata, have_counters);
+
+  run_compressedbytes_sizes(datain, have_counters);
 
   run_delta_benchmark("delta: log-uniform widths (mixed 1-4 byte)",
                       fill_log_uniform, datain, compressedbuffer, recovdata,
