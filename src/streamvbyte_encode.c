@@ -120,8 +120,9 @@ static size_t svb_data_bytes_neon(const uint32_t *in, uint32_t length) {
   wide = vpadalq_u32(wide, acc2);
   wide = vpadalq_u32(wide, acc3);
   const uint64_t saved = vaddvq_u64(wide);
+  const uint32_t tail = length & 3U;
   return (size_t)limit4 * 4U - (size_t)saved +
-         svb_data_bytes_scalar(in + limit4, length & 3U);
+         (tail ? svb_data_bytes_scalar(in + limit4, tail) : 0U);
 }
 
 // Same for the 0,1,2,4-byte format. Per element, bytes = 4 - saved, where
@@ -154,8 +155,9 @@ static size_t svb_data_bytes_0124_neon(const uint32_t *in, uint32_t length) {
   wide = vpadalq_u32(wide, acc2);
   wide = vpadalq_u32(wide, acc3);
   const uint64_t saved = vaddvq_u64(wide);
+  const uint32_t tail = length & 3U;
   return (size_t)limit4 * 4U - (size_t)saved +
-         svb_data_bytes_0124_scalar(in + limit4, length & 3U);
+         (tail ? svb_data_bytes_0124_scalar(in + limit4, tail) : 0U);
 }
 #endif
 
