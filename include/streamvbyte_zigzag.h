@@ -9,6 +9,11 @@ extern "C" {
 #endif
 
 /**
+ * All functions may be used in place: in and out may point to the same array.
+ * Partially overlapping arrays are not supported.
+ */
+
+/**
  * Convert N signed integers to N unsigned integers, using zigzag encoding.
  */
 void zigzag_encode(const int32_t* in, uint32_t* out, size_t N);
