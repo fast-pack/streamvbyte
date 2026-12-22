@@ -8,6 +8,7 @@
 
 #include "counters/bench.h"
 #include "streamvbyte.h"
+#include "streamvbyte_zigzag.h"
 #include "streamvbytedelta.h"
 
 #include <assert.h>
@@ -81,6 +82,33 @@ static void bench_compressedbytes_0124(void *ud) {
   svb_ctx *ctx = (svb_ctx *)ud;
   ctx->cb_size =
       streamvbyte_compressedbytes_0124(ctx->datain, (uint32_t)ctx->n);
+}
+
+typedef struct {
+  const int32_t *in;
+  uint32_t *encoded;
+  int32_t *decoded;
+  size_t n;
+} zz_ctx;
+
+static void bench_zigzag_encode(void *ud) {
+  zz_ctx *ctx = (zz_ctx *)ud;
+  zigzag_encode(ctx->in, ctx->encoded, ctx->n);
+}
+
+static void bench_zigzag_decode(void *ud) {
+  zz_ctx *ctx = (zz_ctx *)ud;
+  zigzag_decode(ctx->encoded, ctx->decoded, ctx->n);
+}
+
+static void bench_zigzag_delta_encode(void *ud) {
+  zz_ctx *ctx = (zz_ctx *)ud;
+  zigzag_delta_encode(ctx->in, ctx->encoded, ctx->n, 0);
+}
+
+static void bench_zigzag_delta_decode(void *ud) {
+  zz_ctx *ctx = (zz_ctx *)ud;
+  zigzag_delta_decode(ctx->encoded, ctx->decoded, ctx->n, 0);
 }
 
 static void print_aggregate(const char *label, size_t bytes_processed,
@@ -297,6 +325,59 @@ static void run_compressedbytes_sizes(uint32_t *datain, int have_counters) {
   }
 }
 
+static void run_zigzag_benchmark(size_t n, int have_counters) {
+  int32_t *in = (int32_t *)malloc(n * sizeof(int32_t));
+  uint32_t *encoded = (uint32_t *)malloc(n * sizeof(uint32_t));
+  int32_t *decoded = (int32_t *)malloc(n * sizeof(int32_t));
+  if (!in || !encoded || !decoded) {
+    fprintf(stderr, "zigzag benchmark allocation failure\n");
+    free(in);
+    free(encoded);
+    free(decoded);
+    exit(EXIT_FAILURE);
+  }
+
+  srand(12345);
+  for (size_t k = 0; k < n; ++k) {
+    in[k] = (int32_t)(rand() - rand());
+  }
+
+  zz_ctx ctx;
+  ctx.in = in;
+  ctx.encoded = encoded;
+  ctx.decoded = decoded;
+  ctx.n = n;
+
+  counters_bench_parameter params = counters_bench_parameter_default();
+
+  printf("== zigzag signed full-range (n=%zu) ==\n", n);
+
+  counters_event_aggregate enc =
+      counters_bench(bench_zigzag_encode, &ctx, &params);
+  print_aggregate("zz_enc", n * sizeof(int32_t), &enc, have_counters);
+
+  counters_event_aggregate dec =
+      counters_bench(bench_zigzag_decode, &ctx, &params);
+  print_aggregate("zz_dec", n * sizeof(int32_t), &dec, have_counters);
+
+  assert(memcmp(in, decoded, n * sizeof(int32_t)) == 0);
+
+  counters_event_aggregate denc =
+      counters_bench(bench_zigzag_delta_encode, &ctx, &params);
+  print_aggregate("zzd_enc", n * sizeof(int32_t), &denc, have_counters);
+
+  counters_event_aggregate ddec =
+      counters_bench(bench_zigzag_delta_decode, &ctx, &params);
+  print_aggregate("zzd_dec", n * sizeof(int32_t), &ddec, have_counters);
+
+  assert(memcmp(in, decoded, n * sizeof(int32_t)) == 0);
+  printf("\n");
+
+  free(in);
+  free(encoded);
+  free(decoded);
+}
+
 int main(void) {
   uint32_t *datain = (uint32_t *)malloc(N * sizeof(uint32_t));
   uint8_t *compressedbuffer = (uint8_t *)malloc((size_t)N * 5);
@@ -338,6 +419,11 @@ int main(void) {
                       have_counters);
   run_delta_benchmark("delta: small values [0,256) (1-byte)", fill_small,
                       datain, compressedbuffer, recovdata, have_counters);
+
+  static const size_t zz_sizes[] = {4096, N};
+  for (size_t i = 0; i < sizeof(zz_sizes) / sizeof(zz_sizes[0]); ++i) {
+    run_zigzag_benchmark(zz_sizes[i], have_counters);
+  }
 
   free(datain);
   free(compressedbuffer);
