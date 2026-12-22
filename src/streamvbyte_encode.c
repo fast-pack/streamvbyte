@@ -192,6 +192,9 @@ size_t streamvbyte_compressedbytes_0124(const uint32_t* in, uint32_t length) {
 // Encode an array of a given length read from in to out in streamvbyte format.
 // Returns the number of bytes written.
 size_t streamvbyte_encode(const uint32_t *in, uint32_t count, uint8_t *out) {
+  if (count == 0) {
+    return 0;
+  }
 #ifdef STREAMVBYTE_X64
   if(streamvbyte_sse41()) {
     return streamvbyte_encode_SSE41(in,count,out);

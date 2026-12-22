@@ -4606,6 +4606,30 @@ static int test_shuffle_table_alignment_macro(void) {
   return 0;
 }
 
+static int test_encode_zero_count_null(void) {
+  if (streamvbyte_compressedbytes(NULL, 0) != 0) {
+    printf("[zero_count_null] streamvbyte_compressedbytes(NULL, 0) != 0\n");
+    return -1;
+  }
+  if (streamvbyte_compressedbytes_0124(NULL, 0) != 0) {
+    printf("[zero_count_null] streamvbyte_compressedbytes_0124(NULL, 0) != 0\n");
+    return -1;
+  }
+  if (streamvbyte_encode(NULL, 0, NULL) != 0) {
+    printf("[zero_count_null] streamvbyte_encode(NULL, 0, NULL) != 0\n");
+    return -1;
+  }
+  if (streamvbyte_encode_0124(NULL, 0, NULL) != 0) {
+    printf("[zero_count_null] streamvbyte_encode_0124(NULL, 0, NULL) != 0\n");
+    return -1;
+  }
+  if (streamvbyte_delta_encode(NULL, 0, NULL, 0) != 0) {
+    printf("[zero_count_null] streamvbyte_delta_encode(NULL, 0, NULL, 0) != 0\n");
+    return -1;
+  }
+  return 0;
+}
+
 int main(void) {
   if (!unpaddedtests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (!branchytests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
@@ -4636,6 +4660,7 @@ int main(void) {
   if (compressedbytestests0124() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (test_x64_cpuid() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (test_shuffle_table_alignment_macro() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
+  if (test_encode_zero_count_null() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   printf("Code looks good.\n");
   if (isLittleEndian()) {
     printf("And you have a little endian architecture.\n");
