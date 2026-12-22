@@ -1,5 +1,9 @@
+#ifndef STREAMVBYTE_SHUFFLE_TABLES_0124_DECODE_H
+#define STREAMVBYTE_SHUFFLE_TABLES_0124_DECODE_H
+#include <stdint.h>
+#include "streamvbyte_isadetection.h"
 // using 0,1,2,4 bytes per value
-static uint8_t lengthTable[256] ={
+static const uint8_t lengthTable[256] ={
   0,  1,  2,  4,  1,  2,  3,  5,  2,  3,  4,  6,  4,  5,  6,  8,
   1,  2,  3,  5,  2,  3,  4,  6,  3,  4,  5,  7,  5,  6,  7,  9,
   2,  3,  4,  6,  3,  4,  5,  7,  4,  5,  6,  8,  6,  7,  8, 10,
@@ -19,7 +23,7 @@ static uint8_t lengthTable[256] ={
  };
 
 // decoding:
-static int8_t shuffleTable[256][16] = {
+static STREAMVBYTE_ALIGN(16) const int8_t shuffleTable[256][16] = {
  { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },    // 0000
  {  0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },    // 1000
  {  0,  1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },    // 2000
@@ -277,3 +281,4 @@ static int8_t shuffleTable[256][16] = {
  {  0,  1, -1, -1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13 },    // 2333
  {  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15 },    // 3333
 };
+#endif

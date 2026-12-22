@@ -43,6 +43,16 @@ POSSIBILITY OF SUCH DAMAGE.
 #include <stdbool.h>
 #include <stdlib.h>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#define STREAMVBYTE_ALIGN(n) __declspec(align(n))
+#elif defined(__GNUC__) || defined(__clang__)
+#define STREAMVBYTE_ALIGN(n) __attribute__((aligned(n)))
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define STREAMVBYTE_ALIGN(n) _Alignas(n)
+#else
+#define STREAMVBYTE_ALIGN(n)
+#endif
+
 #if (defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)) &&      \
     !defined(__AARCH64EB__) &&                                                 \
     (!defined(__BYTE_ORDER__) || (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
