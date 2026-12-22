@@ -68,6 +68,7 @@ POSSIBILITY OF SUCH DAMAGE.
 #endif
 #elif defined(_M_X64) || defined(_M_AMD64) || defined(_M_IX86)
 #include <intrin.h>
+#include <immintrin.h>
 #include <tmmintrin.h>
 #include <smmintrin.h>
 #endif
@@ -131,7 +132,7 @@ static inline uint32_t dynamic_streamvbyte_detect_supported_architectures(void) 
 
 #endif
 
-#elif defined(__x86_64__) || defined(_M_AMD64) // x64
+#elif (defined(__x86_64__) || defined(_M_AMD64)) && !defined(_M_ARM64EC) // x64
 
 
 
@@ -174,6 +175,11 @@ static inline uint64_t streamvbyte_xgetbv(uint32_t xcr) {
 #endif
 }
 
+enum {
+  streamvbyte_cpuid_osxsave_bit = 1u << 27, // ECX bit 27 of EAX=0x1
+  streamvbyte_cpuid_avx_bit = 1u << 28      // ECX bit 28 of EAX=0x1
+};
+
 static inline uint32_t streamvbyte_isa_from_regs(uint32_t max_leaf,
                                                  uint32_t ecx1,
                                                  uint32_t ebx7,
@@ -183,8 +189,6 @@ static inline uint32_t streamvbyte_isa_from_regs(uint32_t max_leaf,
   static const uint32_t cpuid_ssse3_bit = 1u << 9;     // ECX bit 9 of EAX=0x1
   static const uint32_t cpuid_sse41_bit = 1u << 19;    // ECX bit 19 of EAX=0x1
   static const uint32_t cpuid_sse42_bit = 1u << 20;    // ECX bit 20 of EAX=0x1
-  static const uint32_t cpuid_osxsave_bit = 1u << 27;  // ECX bit 27 of EAX=0x1
-  static const uint32_t cpuid_avx_bit = 1u << 28;      // ECX bit 28 of EAX=0x1
   static const uint32_t cpuid_bmi1_bit = 1u << 3;      // EBX bit 3 of EAX=0x7, ECX=0
   static const uint32_t cpuid_avx2_bit = 1u << 5;      // EBX bit 5 of EAX=0x7, ECX=0
   static const uint32_t cpuid_bmi2_bit = 1u << 8;      // EBX bit 8 of EAX=0x7, ECX=0
@@ -206,8 +210,8 @@ static inline uint32_t streamvbyte_isa_from_regs(uint32_t max_leaf,
     if (ecx1 & cpuid_pclmulqdq_bit) {
       host_isa |= streamvbyte_PCLMULQDQ;
     }
-    os_avx_enabled = ((ecx1 & cpuid_osxsave_bit) != 0) &&
-                     ((ecx1 & cpuid_avx_bit) != 0) &&
+    os_avx_enabled = ((ecx1 & streamvbyte_cpuid_osxsave_bit) != 0) &&
+                     ((ecx1 & streamvbyte_cpuid_avx_bit) != 0) &&
                      ((xcr0 & xcr0_avx_mask) == xcr0_avx_mask);
   }
 
@@ -226,7 +230,20 @@ static inline uint32_t streamvbyte_isa_from_regs(uint32_t max_leaf,
   return host_isa;
 }
 
-static inline uint32_t dynamic_streamvbyte_detect_supported_architectures(void) {
+#if defined(__clang__) && !defined(_MSC_VER) && defined(__has_attribute)
+#if __has_attribute(preserve_most)
+#define STREAMVBYTE_COLD_NOINLINE __attribute__((noinline, cold, unused, preserve_most))
+#else
+#define STREAMVBYTE_COLD_NOINLINE __attribute__((noinline, cold, unused))
+#endif
+#elif defined(__GNUC__) || defined(__clang__)
+#define STREAMVBYTE_COLD_NOINLINE __attribute__((noinline, cold, unused))
+#else
+#define STREAMVBYTE_COLD_NOINLINE inline
+#endif
+
+static STREAMVBYTE_COLD_NOINLINE uint32_t
+dynamic_streamvbyte_detect_supported_architectures(void) {
   uint32_t eax, ebx, ecx, edx;
   uint32_t max_leaf;
   uint32_t ecx1 = 0, ebx7 = 0;
@@ -242,7 +259,8 @@ static inline uint32_t dynamic_streamvbyte_detect_supported_architectures(void) 
     ecx = 0x0;
     cpuid(&eax, &ebx, &ecx, &edx);
     ecx1 = ecx;
-    if ((ecx1 & (1u << 27)) != 0) {
+    if (((ecx1 & streamvbyte_cpuid_osxsave_bit) != 0) &&
+        ((ecx1 & streamvbyte_cpuid_avx_bit) != 0)) {
       xcr0 = streamvbyte_xgetbv(0);
     }
   }
