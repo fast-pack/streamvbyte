@@ -243,6 +243,75 @@ static int zigzagfixturestests(void) {
   return 0;
 }
 
+// Runs the four zigzag functions from 'in' to 'out' (which may be equal) and
+// compares with values computed one at a time. Returns false on failure.
+static bool zigzagcheck(const int32_t *values, size_t n, int32_t prev,
+                        void *in, void *out) {
+  enum { MAX_COUNT = 67 };
+  uint32_t zigzag[MAX_COUNT], delta[MAX_COUNT];
+  size_t bytes = n * sizeof(uint32_t);
+  uint32_t last = (uint32_t)prev;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t v = (uint32_t)values[i];
+    uint32_t d = v - last;
+    zigzag[i] = (v >> 31) ? ~(v << 1) : v << 1;
+    delta[i] = (d >> 31) ? ~(d << 1) : d << 1;
+    last = v;
+  }
+
+  memcpy(in, values, bytes);
+  zigzag_encode(in, out, n);
+  if (memcmp(out, zigzag, bytes) != 0) return false;
+
+  memcpy(in, zigzag, bytes);
+  zigzag_decode(in, out, n);
+  if (memcmp(out, values, bytes) != 0) return false;
+
+  memcpy(in, values, bytes);
+  zigzag_delta_encode(in, out, n, prev);
+  if (memcmp(out, delta, bytes) != 0) return false;
+
+  memcpy(in, delta, bytes);
+  zigzag_delta_decode(in, out, n, prev);
+  return memcmp(out, values, bytes) == 0;
+}
+
+// Checks every short length, so that all SIMD and scalar-tail boundaries are
+// covered, both in place and with distinct arrays. The arrays end at a guard
+// page (when available) to catch accesses past the end.
+static int zigzaglengthtests(void) {
+  enum { MAX_COUNT = 67 };
+  const int32_t edges[] = {0, -1, 1, INT32_MIN, INT32_MAX, -2, INT32_MIN + 1};
+  const int32_t prevs[] = {0, -7, INT32_MIN, INT32_MAX};
+  int32_t values[MAX_COUNT], inArray[MAX_COUNT], outArray[MAX_COUNT];
+  size_t inPageSize = 0, outPageSize = 0;
+  uint8_t *inPage = guardedpage(&inPageSize);
+  uint8_t *outPage = guardedpage(&outPageSize);
+  uint8_t *inEnd = inPage ? inPage + inPageSize : (uint8_t *)(inArray + MAX_COUNT);
+  uint8_t *outEnd = outPage ? outPage + outPageSize : (uint8_t *)(outArray + MAX_COUNT);
+  int result = 0;
+
+  for (size_t n = 0; n <= MAX_COUNT && result == 0; n++) {
+    void *in = inEnd - n * sizeof(int32_t);
+    void *out = outEnd - n * sizeof(int32_t);
+    for (size_t t = 0; t < 8; t++) {
+      int32_t prev = prevs[t / 2];
+      for (size_t i = 0; i < n; i++)
+        values[i] = (t & 1) ? edges[i % 7] : (int32_t)((uint32_t)rand() * 2654435761U);
+      if (!zigzagcheck(values, n, prev, in, out) ||
+          !zigzagcheck(values, n, prev, out, out)) {
+        printf("[zigzag] mismatch n=%zu prev=%jd\n", n, (intmax_t)prev);
+        result = -1;
+        break;
+      }
+    }
+  }
+
+  if (inPage) freeguardedpage(inPage, inPageSize);
+  if (outPage) freeguardedpage(outPage, outPageSize);
+  return result;
+}
+
 // return -1 in case of failure
 static int basictests(void) {
   uint32_t N = 4096U;
@@ -4499,6 +4568,7 @@ int main(void) {
   if (aqrittests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (compressedbytestests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (zigzagfixturestests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
+  if (zigzaglengthtests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (compressedbytestests0124() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   printf("Code looks good.\n");
   if (isLittleEndian()) {

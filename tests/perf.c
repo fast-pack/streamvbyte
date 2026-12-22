@@ -8,6 +8,7 @@
 
 #include "counters/bench.h"
 #include "streamvbyte.h"
+#include "streamvbyte_zigzag.h"
 #include "streamvbytedelta.h"
 
 #include <assert.h>
@@ -81,6 +82,32 @@ static void bench_compressedbytes_0124(void *ud) {
   svb_ctx *ctx = (svb_ctx *)ud;
   ctx->cb_size =
       streamvbyte_compressedbytes_0124(ctx->datain, (uint32_t)ctx->n);
+}
+
+typedef struct {
+  int32_t *values;
+  uint32_t *encoded;
+  size_t n;
+} zigzag_ctx;
+
+static void bench_zigzag_encode(void *ud) {
+  zigzag_ctx *ctx = (zigzag_ctx *)ud;
+  zigzag_encode(ctx->values, ctx->encoded, ctx->n);
+}
+
+static void bench_zigzag_decode(void *ud) {
+  zigzag_ctx *ctx = (zigzag_ctx *)ud;
+  zigzag_decode(ctx->encoded, ctx->values, ctx->n);
+}
+
+static void bench_zigzag_delta_encode(void *ud) {
+  zigzag_ctx *ctx = (zigzag_ctx *)ud;
+  zigzag_delta_encode(ctx->values, ctx->encoded, ctx->n, 0);
+}
+
+static void bench_zigzag_delta_decode(void *ud) {
+  zigzag_ctx *ctx = (zigzag_ctx *)ud;
+  zigzag_delta_decode(ctx->encoded, ctx->values, ctx->n, 0);
 }
 
 static void print_aggregate(const char *label, size_t bytes_processed,
@@ -297,6 +324,31 @@ static void run_compressedbytes_sizes(uint32_t *datain, int have_counters) {
   }
 }
 
+// Each decoder reads what the encoder before it wrote.
+static void run_zigzag_benchmark(uint32_t *values, uint32_t *encoded, size_t n,
+                                 int have_counters) {
+  const struct {
+    const char *label;
+    void (*bench)(void *);
+  } benchmarks[] = {{"enc", bench_zigzag_encode},
+                    {"dec", bench_zigzag_decode},
+                    {"d-enc", bench_zigzag_delta_encode},
+                    {"d-dec", bench_zigzag_delta_decode}};
+  counters_bench_parameter params = counters_bench_parameter_default();
+  zigzag_ctx ctx = {(int32_t *)values, encoded, n};
+
+  srand(12345);
+  fill_full_range(values, n);
+  printf("== zigzag full-range int32_t (n=%zu) ==\n", n);
+  for (size_t i = 0; i < sizeof(benchmarks) / sizeof(benchmarks[0]); ++i) {
+    counters_event_aggregate agg =
+        counters_bench(benchmarks[i].bench, &ctx, &params);
+    print_aggregate(benchmarks[i].label, n * sizeof(uint32_t), &agg,
+                    have_counters);
+  }
+  printf("\n");
+}
+
 int main(void) {
   uint32_t *datain = (uint32_t *)malloc(N * sizeof(uint32_t));
   uint8_t *compressedbuffer = (uint8_t *)malloc((size_t)N * 5);
@@ -338,6 +390,9 @@ int main(void) {
                       have_counters);
   run_delta_benchmark("delta: small values [0,256) (1-byte)", fill_small,
                       datain, compressedbuffer, recovdata, have_counters);
+
+  run_zigzag_benchmark(datain, recovdata, 4096, have_counters);
+  run_zigzag_benchmark(datain, recovdata, N, have_counters);
 
   free(datain);
   free(compressedbuffer);
