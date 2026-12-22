@@ -230,13 +230,7 @@ static inline uint32_t streamvbyte_isa_from_regs(uint32_t max_leaf,
   return host_isa;
 }
 
-#if defined(__clang__) && !defined(_MSC_VER) && defined(__has_attribute)
-#if __has_attribute(preserve_most)
-#define STREAMVBYTE_COLD_NOINLINE __attribute__((noinline, cold, unused, preserve_most))
-#else
-#define STREAMVBYTE_COLD_NOINLINE __attribute__((noinline, cold, unused))
-#endif
-#elif defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) && !defined(__clang__)
 #define STREAMVBYTE_COLD_NOINLINE __attribute__((noinline, cold, unused))
 #else
 #define STREAMVBYTE_COLD_NOINLINE inline
