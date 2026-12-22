@@ -4472,6 +4472,127 @@ fail:
   return -1;
 }
 
+static int test_x64_cpuid(void) {
+#ifdef STREAMVBYTE_X64
+  static const struct {
+    uint32_t max_leaf;
+    uint32_t ecx1;
+    uint32_t ebx7;
+    uint64_t xcr0;
+    uint32_t expected;
+    const char *name;
+  } cases[] = {
+      {1u, 1u << 9, 0u, 0u, streamvbyte_SSSE3, "ssse3_bit9"},
+      {1u, 1u << 1, 0u, 0u, streamvbyte_PCLMULQDQ, "pclmulqdq_bit1_not_ssse3"},
+      {1u, 1u << 19, 0u, 0u, streamvbyte_SSE41, "sse41_bit19"},
+      {1u, 1u << 20, 0u, 0u, streamvbyte_SSE42, "sse42_bit20"},
+      {7u, 1u << 28, 1u << 5, 0x6u, 0u, "avx2_requires_osxsave"},
+      {7u, 1u << 27, 1u << 5, 0x6u, 0u, "avx2_requires_cpuid_avx"},
+      {7u, (1u << 27) | (1u << 28), 1u << 5, 0x2u, 0u, "avx2_requires_xcr0_ymm"},
+      {7u, (1u << 27) | (1u << 28), 1u << 5, 0x4u, 0u, "avx2_requires_xcr0_xmm"},
+      {7u, (1u << 27) | (1u << 28), 1u << 5, 0x6u, streamvbyte_AVX2, "avx2_enabled"},
+      {7u, 0u, (1u << 3) | (1u << 8), 0u, streamvbyte_BMI1 | streamvbyte_BMI2,
+       "bmi1_bmi2"},
+      {1u, 0u, ~UINT32_C(0), 0x6u, 0u, "max_leaf_lt_7_ignores_ebx7"},
+      {0u, ~UINT32_C(0), ~UINT32_C(0), ~UINT64_C(0), 0u,
+       "max_leaf_0_ignores_all"},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    uint32_t got = streamvbyte_isa_from_regs(cases[i].max_leaf, cases[i].ecx1,
+                                             cases[i].ebx7, cases[i].xcr0);
+    if (got != cases[i].expected) {
+      printf("[x64_cpuid] %s: got 0x%x, expected 0x%x\n", cases[i].name,
+             (unsigned)got, (unsigned)cases[i].expected);
+      return -1;
+    }
+  }
+
+  uint32_t isa = streamvbyte_detect_supported_architectures();
+  if (isa != dynamic_streamvbyte_detect_supported_architectures()) {
+    printf("[x64_cpuid] cached ISA 0x%x != dynamic ISA 0x%x\n", (unsigned)isa,
+           (unsigned)dynamic_streamvbyte_detect_supported_architectures());
+    return -1;
+  }
+  if ((isa & streamvbyte_SSE41) && !(isa & streamvbyte_SSSE3)) {
+    printf("[x64_cpuid] SSE4.1 implies SSSE3 (isa=0x%x)\n", (unsigned)isa);
+    return -1;
+  }
+  if ((isa & streamvbyte_SSE42) && !(isa & streamvbyte_SSE41)) {
+    printf("[x64_cpuid] SSE4.2 implies SSE4.1 (isa=0x%x)\n", (unsigned)isa);
+    return -1;
+  }
+  if ((isa & streamvbyte_AVX2) &&
+      ((isa & (streamvbyte_SSE42 | streamvbyte_SSE41 | streamvbyte_SSSE3)) !=
+       (streamvbyte_SSE42 | streamvbyte_SSE41 | streamvbyte_SSSE3))) {
+    printf("[x64_cpuid] AVX2 implies SSE4.2/SSE4.1/SSSE3 (isa=0x%x)\n",
+           (unsigned)isa);
+    return -1;
+  }
+
+#ifdef __SSSE3__
+  if (!(isa & streamvbyte_SSSE3)) {
+    printf("[x64_cpuid] __SSSE3__ defined but SSSE3 not detected\n");
+    return -1;
+  }
+#endif
+#ifdef __SSE4_1__
+  if (!(isa & streamvbyte_SSE41)) {
+    printf("[x64_cpuid] __SSE4_1__ defined but SSE41 not detected\n");
+    return -1;
+  }
+#endif
+#ifdef __SSE4_2__
+  if (!(isa & streamvbyte_SSE42)) {
+    printf("[x64_cpuid] __SSE4_2__ defined but SSE42 not detected\n");
+    return -1;
+  }
+#endif
+#ifdef __PCLMUL__
+  if (!(isa & streamvbyte_PCLMULQDQ)) {
+    printf("[x64_cpuid] __PCLMUL__ defined but PCLMULQDQ not detected\n");
+    return -1;
+  }
+#endif
+#ifdef __AVX__
+  if ((isa & (streamvbyte_SSE42 | streamvbyte_SSE41 | streamvbyte_SSSE3)) !=
+      (streamvbyte_SSE42 | streamvbyte_SSE41 | streamvbyte_SSSE3)) {
+    printf("[x64_cpuid] __AVX__ defined but SSE4.2/4.1/SSSE3 missing\n");
+    return -1;
+  }
+#endif
+#ifdef __AVX2__
+  if (!(isa & streamvbyte_AVX2)) {
+    printf("[x64_cpuid] __AVX2__ defined but AVX2 not detected\n");
+    return -1;
+  }
+#endif
+#ifdef __BMI__
+  if (!(isa & streamvbyte_BMI1)) {
+    printf("[x64_cpuid] __BMI__ defined but BMI1 not detected\n");
+    return -1;
+  }
+#endif
+#ifdef __BMI2__
+  if (!(isa & streamvbyte_BMI2)) {
+    printf("[x64_cpuid] __BMI2__ defined but BMI2 not detected\n");
+    return -1;
+  }
+#endif
+#if defined(__SSE4_1__) || defined(__AVX__)
+  if (!streamvbyte_sse41()) {
+    printf("[x64_cpuid] streamvbyte_sse41() false with __SSE4_1__/__AVX__\n");
+    return -1;
+  }
+#else
+  if (streamvbyte_sse41() != ((isa & streamvbyte_SSE41) != 0)) {
+    printf("[x64_cpuid] streamvbyte_sse41() mismatch with ISA\n");
+    return -1;
+  }
+#endif
+#endif // STREAMVBYTE_X64
+  return 0;
+}
+
 int main(void) {
   if (!unpaddedtests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (!branchytests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
@@ -4500,6 +4621,7 @@ int main(void) {
   if (compressedbytestests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (zigzagfixturestests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (compressedbytestests0124() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
+  if (test_x64_cpuid() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   printf("Code looks good.\n");
   if (isLittleEndian()) {
     printf("And you have a little endian architecture.\n");
