@@ -4164,6 +4164,21 @@ static int all256keys_deltatest(void) {
     return -1;
   }
 
+  for (size_t di = 0; di < total_ints; ++di) {
+    stream_out[di] = dec_canary_val;
+  }
+  total_used = streamvbyte_delta_decode_branchy(stream_comp, stream_out,
+                                                total_ints, prev_multi);
+  if (total_used != total_comp ||
+      memcmp(stream_in, stream_out, total_ints * sizeof(uint32_t)) != 0) {
+    printf("[all256keys_deltatest] multi-quad branchy decode mismatch\n");
+    free(stream_in);
+    free(stream_comp);
+    free(raw_stream_out);
+    free(ref_stream_comp);
+    return -1;
+  }
+
   for (uint32_t bi = 0; bi < stream_canary_len; ++bi) {
     if (raw_stream_out[bi] != dec_canary_val) {
       printf("[all256keys_deltatest] multi-quad before canary clobbered at "
@@ -4541,6 +4556,174 @@ fail:
   return -1;
 }
 
+static uint32_t delta_rt_delta(int type, uint32_t i) {
+  static const uint32_t d4[4] = {0xFF000001U, 0x80000001U, 0x40000003U,
+                                 UINT32_MAX};
+  static const uint32_t dm[8] = {0xF5U,       0xFE34U,   0xFD6789U,
+                                 0xFCABCDEFU, 0xE7U,     0x0123U,
+                                 0x012345U,   0x80000001U};
+  if (type == 0) {
+    return 255U; /* stresses max 16-bit prefix sums (4*255=1020, 8*255=2040) */
+  }
+  if (type == 1) {
+    return d4[i & 3U];
+  }
+  return dm[(i + (i / 4U) + (i / 32U)) & 7U];
+}
+
+static bool delta_rt_verify(const uint8_t *comp, size_t comp_len,
+                            const uint32_t *expected, uint32_t count,
+                            uint32_t prev, uint32_t *out, uint32_t canary_len,
+                            const char *tag) {
+  const uint32_t canary = 0xDEADBEEFU;
+  for (int variant = 0; variant < 2; variant++) {
+    for (uint32_t k = 0; k < canary_len; k++) {
+      out[-1 - (int)k] = canary;
+      out[count + k] = canary;
+    }
+    for (uint32_t k = 0; k < count; k++) {
+      out[k] = canary;
+    }
+    size_t used = (variant == 0)
+                      ? streamvbyte_delta_decode(comp, out, count, prev)
+                      : streamvbyte_delta_decode_branchy(comp, out, count, prev);
+    if (used != comp_len ||
+        (count > 0 &&
+         memcmp(out, expected, (size_t)count * sizeof(uint32_t)) != 0)) {
+      fprintf(stderr,
+              "[delta_rt:%s] variant=%d mismatch count=%u prev=0x%08X "
+              "used=%zu comp=%zu\n",
+              tag, variant, count, prev, used, comp_len);
+      return false;
+    }
+    for (uint32_t k = 0; k < canary_len; k++) {
+      if (out[-1 - (int)k] != canary || out[count + k] != canary) {
+        fprintf(stderr,
+                "[delta_rt:%s] variant=%d canary clobbered count=%u\n",
+                tag, variant, count);
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+static int test_delta_decode_running_total(void) {
+  enum { MAX_N = 129, CANARY = 16 };
+  const uint32_t prevs[] = {0U, 0x7FFFFFFFU, 0xFFFFFFF0U, 0xFFFFFFFEU,
+                            UINT32_MAX};
+  const uint32_t counts[] = {1U,  3U,  4U,  7U,  8U,  15U, 16U, 31U,
+                             32U, 33U, 63U, 64U, 65U, 96U, 97U, 129U};
+  const uint32_t trans_counts[] = {64U, 65U, 96U, 97U, 129U};
+  const int pairs[6][2] = {{0, 1}, {1, 0}, {0, 2}, {2, 0}, {1, 2}, {2, 1}};
+  const int cycle[4] = {2, 0, 1, 2};
+
+  uint32_t expected[MAX_N];
+  uint32_t out_buf[CANARY + MAX_N + CANARY];
+  uint8_t comp[64 + MAX_N * 4 + STREAMVBYTE_PADDING];
+  uint32_t *out = out_buf + CANARY;
+
+  /* 1. count == 0 with zero/non-zero prev (output must remain untouched). */
+  uint8_t dummy_in[STREAMVBYTE_PADDING];
+  memset(dummy_in, 0, sizeof(dummy_in));
+  for (size_t pi = 0; pi < sizeof(prevs) / sizeof(prevs[0]); pi++) {
+    uint32_t dummy_out = 0xDEADBEEFU;
+    if (streamvbyte_delta_decode(dummy_in, &dummy_out, 0U, prevs[pi]) != 0U ||
+        dummy_out != 0xDEADBEEFU ||
+        streamvbyte_delta_decode_branchy(dummy_in, &dummy_out, 0U, prevs[pi]) !=
+            0U ||
+        dummy_out != 0xDEADBEEFU) {
+      fprintf(stderr, "[delta_rt:zero] failed prev=0x%08X\n", prevs[pi]);
+      return -1;
+    }
+  }
+
+  /* 2. Wrapping uint32_t overflow across keys==0, keys==~0ULL, and mixed. */
+  for (size_t pi = 0; pi < sizeof(prevs) / sizeof(prevs[0]); pi++) {
+    for (size_t ci = 0; ci < sizeof(counts) / sizeof(counts[0]); ci++) {
+      uint32_t count = counts[ci];
+      for (int type = 0; type < 3; type++) {
+        uint32_t running = prevs[pi];
+        for (uint32_t i = 0; i < count; i++) {
+          running += delta_rt_delta(type, i);
+          expected[i] = running;
+        }
+        size_t comp_len =
+            streamvbyte_delta_encode(expected, count, comp, prevs[pi]);
+        if (!delta_rt_verify(comp, comp_len, expected, count, prevs[pi], out,
+                             CANARY, "wrap")) {
+          return -1;
+        }
+      }
+    }
+  }
+
+  /* 3. All 6 directed block-type transitions + 4-block cycle into tail. */
+  for (size_t ci = 0; ci < sizeof(trans_counts) / sizeof(trans_counts[0]);
+       ci++) {
+    uint32_t count = trans_counts[ci];
+    const uint32_t prev = 0xFFFFFFF8U;
+    for (size_t ti = 0; ti < 7; ti++) {
+      uint32_t running = prev;
+      for (uint32_t i = 0; i < count; i++) {
+        int type = (ti < 6) ? pairs[ti][(i / 32U) & 1U] : cycle[(i / 32U) & 3U];
+        running += delta_rt_delta(type, i);
+        expected[i] = running;
+      }
+      size_t comp_len = streamvbyte_delta_encode(expected, count, comp, prev);
+      if (!delta_rt_verify(comp, comp_len, expected, count, prev, out, CANARY,
+                           "transition")) {
+        return -1;
+      }
+    }
+  }
+
+  /* 4. Tight bounds: guard-page end placement (or exact malloc fallback). */
+  size_t in_page_size = 0, out_page_size = 0;
+  uint8_t *in_page = guardedpage(&in_page_size);
+  uint8_t *out_page = guardedpage(&out_page_size);
+  if (!in_page || !out_page ||
+      in_page_size < streamvbyte_max_compressedbytes(MAX_N) ||
+      out_page_size < MAX_N * sizeof(uint32_t)) {
+    if (in_page) freeguardedpage(in_page, in_page_size);
+    if (out_page) freeguardedpage(out_page, out_page_size);
+    in_page = NULL;
+    out_page = NULL;
+  }
+  bool ok = true;
+  for (int type = 0; type < 3 && ok; type++) {
+    for (size_t ci = 0; ci < sizeof(counts) / sizeof(counts[0]) && ok; ci++) {
+      uint32_t count = counts[ci];
+      const uint32_t prev = 0xFFFFFFF7U;
+      uint32_t running = prev;
+      for (uint32_t i = 0; i < count; i++) {
+        running += delta_rt_delta(type, i);
+        expected[i] = running;
+      }
+      size_t comp_len = streamvbyte_delta_encode(expected, count, comp, prev);
+      size_t in_alloc = comp_len + STREAMVBYTE_PADDING;
+      uint8_t *tight_in =
+          in_page ? (in_page + in_page_size - in_alloc) : malloc(in_alloc);
+      uint32_t *tight_out =
+          out_page ? ((uint32_t *)(out_page + out_page_size) - count)
+                   : malloc((size_t)count * sizeof(uint32_t));
+      if (!tight_in || !tight_out) {
+        ok = false;
+      } else {
+        memcpy(tight_in, comp, comp_len);
+        memset(tight_in + comp_len, 0, STREAMVBYTE_PADDING);
+        ok = delta_rt_verify(tight_in, comp_len, expected, count, prev,
+                             tight_out, 0U, "bounds");
+      }
+      if (!in_page) free(tight_in);
+      if (!out_page) free(tight_out);
+    }
+  }
+  if (in_page) freeguardedpage(in_page, in_page_size);
+  if (out_page) freeguardedpage(out_page, out_page_size);
+  return ok ? 0 : -1;
+}
+
 int main(void) {
   if (!unpaddedtests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (!branchytests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
@@ -4558,6 +4741,10 @@ int main(void) {
     return EXIT_FAILURE;
   }
   if (all256keys_deltatest() == -1) {
+    printf("tests failed.\n");
+    return EXIT_FAILURE;
+  }
+  if (test_delta_decode_running_total() == -1) {
     printf("tests failed.\n");
     return EXIT_FAILURE;
   }
