@@ -27,7 +27,7 @@ static inline size_t svb_control_SSE41 (__m128i lo, __m128i hi) {
     keys = (size_t)_mm_movemask_epi8(m0);
     return keys;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 STREAMVBYTE_TARGET_SSE41
 static size_t svb_data_bytes_SSE41 (const uint32_t* in, uint32_t count) {
@@ -49,7 +49,7 @@ static size_t svb_data_bytes_SSE41 (const uint32_t* in, uint32_t count) {
     dataLen += svb_data_bytes_scalar(in, count & 7);
     return dataLen;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 STREAMVBYTE_TARGET_SSE41
 static size_t streamvbyte_encode_SSE41 (const uint32_t* in, uint32_t count, uint8_t* out) {
@@ -96,5 +96,5 @@ static size_t streamvbyte_encode_SSE41 (const uint32_t* in, uint32_t count, uint
 
 	return (size_t)(dataPtr - out);
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 #endif

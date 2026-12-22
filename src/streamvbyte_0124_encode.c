@@ -85,14 +85,14 @@ static size_t streamvbyte_encode4(__m128i in, uint8_t *outData, uint8_t *outCode
   *outCode = (uint8_t)code;
   return length;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 STREAMVBYTE_TARGET_SSE41
 static size_t streamvbyte_encode_quad(const uint32_t *in, uint8_t *outData, uint8_t *outKey) {
   __m128i vin = _mm_loadu_si128((const __m128i *) in );
   return streamvbyte_encode4(vin, outData, outKey);
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 #endif
 

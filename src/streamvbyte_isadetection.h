@@ -253,7 +253,7 @@ static inline uint32_t streamvbyte_detect_supported_architectures(void) {
 #endif // defined(_MSC_VER) && !defined(__clang__)
 
 
-#if defined(__SSE4_1__)
+#if defined(__SSE4_1__) || defined(__AVX__)
 static inline bool streamvbyte_sse41(void) {
   return true;
 }
@@ -310,11 +310,12 @@ static inline uint32_t streamvbyte_detect_supported_architectures(void) {
 #define STREAMVBYTE_UNTARGET_REGION
 #endif
 
-#define STREAMVBYTE_TARGET_SSE41 STREAMVBYTE_TARGET_REGION("sse4.1")
-
-#ifdef __sse41___
-#undef STREAMVBYTE_TARGET_SSE41
+#if defined(__SSE4_1__) || defined(__AVX__)
 #define STREAMVBYTE_TARGET_SSE41
+#define STREAMVBYTE_UNTARGET_SSE41
+#else
+#define STREAMVBYTE_TARGET_SSE41 STREAMVBYTE_TARGET_REGION("sse4.1")
+#define STREAMVBYTE_UNTARGET_SSE41 STREAMVBYTE_UNTARGET_REGION
 #endif
 
 #if defined(__clang__) || defined(__GNUC__)

@@ -26,13 +26,13 @@ static inline __m128i svb_decode_sse41(uint32_t key,
   *dataPtrPtr += len;
   return Data;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 STREAMVBYTE_TARGET_SSE41
 static inline void svb_write_sse41(uint32_t *out, __m128i Vec) {
   _mm_storeu_si128((__m128i *)out, Vec);
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 #endif // STREAMVBYTE_X64
 
@@ -157,7 +157,7 @@ static const uint8_t *svb_decode_sse41_simple(uint32_t *out,
 
   return dataPtr;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 // Same as svb_decode_sse41_simple, but a block of 32 integers whose keys are
 // all 0 (32 zeros, no data bytes) or all 3 (32 4-byte integers) takes a fast
@@ -193,7 +193,7 @@ static const uint8_t *svb_decode_sse41_branchy(uint32_t *out,
   }
   return dataPtr;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 #endif
 

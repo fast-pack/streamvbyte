@@ -13,7 +13,7 @@ STREAMVBYTE_TARGET_SSE41
 static __m128i Delta(__m128i curr, __m128i prev) {
   return _mm_sub_epi32(curr, _mm_alignr_epi8(curr, prev, 12));
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 // based on code by aqrit  (streamvbyte_encode_SSE41)
 STREAMVBYTE_TARGET_SSE41
@@ -74,5 +74,5 @@ static size_t streamvbyte_encode_SSE41_d1_init (const uint32_t* in, uint32_t cou
 
 	return (size_t)(dataPtr - out);
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 #endif

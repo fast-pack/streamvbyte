@@ -20,13 +20,13 @@ static inline __m128i svb_decode_sse41(uint32_t key,
 
   return Data;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 #define BroadcastLastXMM 0xFF // bits 0-7 all set to choose highest element
 STREAMVBYTE_TARGET_SSE41
 static inline void svb_write_sse41(uint32_t *out, __m128i Vec) {
   _mm_storeu_si128((__m128i *)out, Vec);
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 STREAMVBYTE_TARGET_SSE41
 static __m128i svb_write_sse41_d1(uint32_t *out, __m128i Vec, __m128i Prev) {
@@ -40,7 +40,7 @@ static __m128i svb_write_sse41_d1(uint32_t *out, __m128i Vec, __m128i Prev) {
   svb_write_sse41(out, Vec);
   return Vec;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 
 STREAMVBYTE_TARGET_SSE41
@@ -63,7 +63,7 @@ static inline __m128i svb_write_16bit_sse41_d1(uint32_t *out, __m128i Vec,
   svb_write_sse41(out + 4, V2);
   return V2;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 STREAMVBYTE_TARGET_SSE41
 static const uint8_t *svb_decode_sse41_d1_init(uint32_t *out,
@@ -175,7 +175,7 @@ static const uint8_t *svb_decode_sse41_d1_init(uint32_t *out,
   return svb_decode_scalar_d1_init(out, keyPtr + consumedkeys, dataPtr,
                                    count & 31, prev);
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 // Like svb_write_sse41_d1, but adds Prev last, so that the loop-carried
 // dependency is only a shuffle and an addition (used by the branchy decoder).
@@ -188,7 +188,7 @@ static inline __m128i svb_write_sse41_d1_short_chain(uint32_t *out, __m128i Vec,
   svb_write_sse41(out, Vec);
   return Vec;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 // Same as svb_decode_sse41_d1_init, but a block of 32 4-byte integers (8 key
 // bytes equal to 0xFF) also skips the shuffle. Only used by
@@ -233,5 +233,5 @@ static const uint8_t *svb_decode_sse41_d1_branchy(uint32_t *out,
   prev = (uint32_t)_mm_extract_epi32(Prev, 3);
   return svb_decode_scalar_d1_init(out, keyPtr, dataPtr, count & 31, prev);
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 #endif

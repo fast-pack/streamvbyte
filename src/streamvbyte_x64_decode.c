@@ -24,14 +24,14 @@ static inline __m128i svb_decode_sse41(uint32_t key,
   *dataPtrPtr += len;
   return Data;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 
 STREAMVBYTE_TARGET_SSE41
 static inline void svb_write_sse41(uint32_t *out, __m128i Vec) {
   _mm_storeu_si128((__m128i *)out, Vec);
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 
 
@@ -82,7 +82,7 @@ static inline const uint8_t *svb_decode_sse41_simple(uint32_t *out,
   }
   return dataPtr;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 // Expands 32 1-byte integers (8 key bytes equal to 0x00). Each group of four
 // bytes is loaded separately so that compilers can use pmovzxbd from memory
@@ -95,7 +95,7 @@ static inline void svb_decode_32x1_sse41(const uint8_t *dataPtr, uint32_t *out) 
     svb_write_sse41(out + 4 * i, _mm_cvtepu8_epi32(_mm_cvtsi32_si128((int)four)));
   }
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 // Copies 32 4-byte integers (8 key bytes equal to 0xFF).
 STREAMVBYTE_TARGET_SSE41
@@ -104,7 +104,7 @@ static inline void svb_copy_32x4_sse41(const uint8_t *dataPtr, uint32_t *out) {
     svb_write_sse41(out + 4 * i,
                     _mm_loadu_si128((const __m128i *)(dataPtr + 16 * i)));
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 
 // Same as svb_decode_sse41_simple, but blocks of 32 integers that are all
 // 1-byte or all 4-byte take dedicated fast paths. Only used by the *_branchy
@@ -153,5 +153,5 @@ svb_decode_sse41_branchy(uint32_t *out, const uint8_t *__restrict__ keyPtr,
   }
   return dataPtr;
 }
-STREAMVBYTE_UNTARGET_REGION
+STREAMVBYTE_UNTARGET_SSE41
 #endif
