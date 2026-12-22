@@ -14,6 +14,8 @@ jobs:
       ! contains(toJSON(github.event.commits.*.message), '[skip ci]') &&
       ! contains(toJSON(github.event.commits.*.message), '[skip github]')
     runs-on: ubuntu-24.04
+    env:
+      CPM_SOURCE_CACHE: ${{ runner.temp }}/cpm-cache
     strategy:
       fail-fast: false
       matrix:
