@@ -243,6 +243,253 @@ static int zigzagfixturestests(void) {
   return 0;
 }
 
+static uint32_t zz_ref_enc32(uint32_t v) {
+  return (v << 1) ^ (0U - (v >> 31));
+}
+
+static int32_t zz_ref_dec32(uint32_t v) {
+  return (int32_t)((v >> 1) ^ (0U - (v & 1U)));
+}
+
+static void zz_ref_delta_enc(const int32_t *in, uint32_t *out, size_t n,
+                             int32_t prev) {
+  for (size_t i = 0; i < n; i++) {
+    int32_t cur = in[i];
+    out[i] = zz_ref_enc32((uint32_t)cur - (uint32_t)prev);
+    prev = cur;
+  }
+}
+
+static void zz_fill_signed(int32_t *buf, size_t n, int pat) {
+  static const int32_t bounds[9] = {
+      0, -1, 1, -2, 2, INT32_MIN, INT32_MAX, INT32_MIN + 1, INT32_MAX - 1};
+  uint32_t s = 0x13579BDFU;
+  for (size_t i = 0; i < n; i++) {
+    if (pat == 0) {
+      buf[i] = bounds[i % 9];
+    } else if (pat == 1) {
+      buf[i] = (i & 1U) ? INT32_MAX : INT32_MIN;
+    } else if (pat == 2) {
+      buf[i] = (int32_t)(i * 7U) - 500;
+    } else if (pat == 3) {
+      buf[i] = 500 - (int32_t)(i * 7U);
+    } else {
+      s ^= s << 13;
+      s ^= s >> 17;
+      s ^= s << 5;
+      buf[i] = (int32_t)s;
+    }
+  }
+}
+
+static int zz_verify_all(const int32_t *src, size_t n, int32_t prev,
+                         uint32_t *enc, uint32_t *ref, int32_t *dec,
+                         const char *tag) {
+  for (size_t i = 0; i < n; i++) {
+    ref[i] = zz_ref_enc32((uint32_t)src[i]);
+  }
+  zigzag_encode(src, enc, n);
+  if (n > 0 && memcmp(enc, ref, n * sizeof(uint32_t)) != 0) {
+    printf("[zigzag %s] encode mismatch n=%zu\n", tag, n);
+    return -1;
+  }
+  zigzag_decode(ref, dec, n);
+  if (n > 0 && memcmp(dec, src, n * sizeof(int32_t)) != 0) {
+    printf("[zigzag %s] decode mismatch n=%zu\n", tag, n);
+    return -1;
+  }
+  zz_ref_delta_enc(src, ref, n, prev);
+  zigzag_delta_encode(src, enc, n, prev);
+  if (n > 0 && memcmp(enc, ref, n * sizeof(uint32_t)) != 0) {
+    printf("[zigzag %s] delta_encode mismatch n=%zu prev=%d\n", tag, n, prev);
+    return -1;
+  }
+  zigzag_delta_decode(ref, dec, n, prev);
+  if (n > 0 && memcmp(dec, src, n * sizeof(int32_t)) != 0) {
+    printf("[zigzag %s] delta_decode mismatch n=%zu prev=%d\n", tag, n, prev);
+    return -1;
+  }
+  return 0;
+}
+
+static int zigzag_comprehensive_tests(void) {
+  // 1. N == 0 & NULL safety (including mixed NULL / non-NULL pointers).
+  static const int32_t prevs[6] = {0, 1, -1, -7, INT32_MIN, INT32_MAX};
+  int32_t dummy_i = 0;
+  uint32_t dummy_u = 0;
+  zigzag_encode(NULL, NULL, 0);
+  zigzag_encode(NULL, &dummy_u, 0);
+  zigzag_decode(NULL, NULL, 0);
+  zigzag_decode(NULL, &dummy_i, 0);
+  for (size_t pi = 0; pi < 6; pi++) {
+    zigzag_delta_encode(NULL, NULL, 0, prevs[pi]);
+    zigzag_delta_decode(NULL, NULL, 0, prevs[pi]);
+  }
+
+  enum { ZZ_MAX_N = 4099 };
+  int32_t *src = malloc((size_t)ZZ_MAX_N * sizeof(int32_t));
+  uint32_t *enc = malloc((size_t)ZZ_MAX_N * sizeof(uint32_t));
+  uint32_t *ref = malloc((size_t)ZZ_MAX_N * sizeof(uint32_t));
+  int32_t *dec = malloc((size_t)ZZ_MAX_N * sizeof(int32_t));
+  void *ip = malloc((size_t)ZZ_MAX_N * sizeof(uint32_t));
+  if (!src || !enc || !ref || !dec || !ip) {
+    printf("[zigzag] OOM\n");
+    goto fail;
+  }
+
+  // 2. Lengths 0..35 + larger boundaries x 5 patterns x prev values.
+  static const size_t extra_lens[8] = {63, 64, 65, 127, 128, 129, 4096, 4099};
+  for (size_t step = 0; step < 36 + 8; step++) {
+    size_t n = (step < 36) ? step : extra_lens[step - 36];
+    for (int pat = 0; pat < 5; pat++) {
+      zz_fill_signed(src, n, pat);
+      for (size_t pi = 0; pi < 6; pi++) {
+        if (zz_verify_all(src, n, prevs[pi], enc, ref, dec, "sweep") == -1) {
+          goto fail;
+        }
+      }
+    }
+  }
+
+  // 3. Direct uint32_t bijection boundaries for decode & delta_decode.
+  static const uint32_t ubounds[10] = {0U,        1U,        0xFFU,
+                                       0x100U,    0xFFFFU,   0x10000U,
+                                       0xFFFFFFU, 0x1000000U, 0xFFFFFFFEU,
+                                       0xFFFFFFFFU};
+  for (size_t n = 0; n <= 35; n++) {
+    for (int upat = 0; upat < 2; upat++) {
+      for (size_t i = 0; i < n; i++) {
+        enc[i] = (upat == 0) ? ubounds[i % 10] : ((i & 1U) ? UINT32_MAX : 0U);
+      }
+      zigzag_decode(enc, dec, n);
+      for (size_t i = 0; i < n; i++) {
+        if (dec[i] != zz_ref_dec32(enc[i])) {
+          printf("[zigzag ubounds] decode mismatch n=%zu i=%zu\n", n, i);
+          goto fail;
+        }
+      }
+      for (size_t pi = 0; pi < 6; pi++) {
+        uint32_t acc = (uint32_t)prevs[pi];
+        zigzag_delta_decode(enc, dec, n, prevs[pi]);
+        for (size_t i = 0; i < n; i++) {
+          acc += (uint32_t)zz_ref_dec32(enc[i]);
+          if (dec[i] != (int32_t)acc) {
+            printf("[zigzag ubounds] delta_decode mismatch n=%zu i=%zu\n", n, i);
+            goto fail;
+          }
+        }
+      }
+    }
+  }
+
+  // 4. In-place (in == out) regression & sweep across lengths 0..35, 64, 4099.
+  static const size_t ip_extra[2] = {64, 4099};
+  for (size_t step = 0; step < 36 + 2; step++) {
+    size_t n = (step < 36) ? step : ip_extra[step - 36];
+    zz_fill_signed(src, n, (step & 1U) ? 1 : 4);
+    for (size_t pi = 0; pi < 6; pi++) {
+      int32_t prev = prevs[pi];
+      zz_ref_delta_enc(src, ref, n, prev);
+      if (n > 0) memcpy(ip, src, n * sizeof(int32_t));
+      zigzag_delta_encode((const int32_t *)ip, (uint32_t *)ip, n, prev);
+      if (n > 0 && memcmp(ip, ref, n * sizeof(uint32_t)) != 0) {
+        printf("[zigzag inplace] delta_encode mismatch n=%zu prev=%d\n", n, prev);
+        goto fail;
+      }
+      zigzag_delta_decode((const uint32_t *)ip, (int32_t *)ip, n, prev);
+      if (n > 0 && memcmp(ip, src, n * sizeof(int32_t)) != 0) {
+        printf("[zigzag inplace] delta_decode mismatch n=%zu prev=%d\n", n, prev);
+        goto fail;
+      }
+    }
+  }
+
+  // 5. Misaligned element offsets (0..15) + exact heap allocations (ASan).
+  int32_t *mis_in = malloc((65 + 16) * sizeof(int32_t));
+  uint32_t *mis_enc = malloc((65 + 16) * sizeof(uint32_t));
+  int32_t *mis_dec = malloc((65 + 16) * sizeof(int32_t));
+  if (!mis_in || !mis_enc || !mis_dec) {
+    printf("[zigzag misalign] OOM\n");
+    free(mis_in); free(mis_enc); free(mis_dec);
+    goto fail;
+  }
+  for (size_t step = 0; step < 36; step++) {
+    size_t n = (step < 35) ? (step + 1) : 65;
+    zz_fill_signed(src, n, 4);
+    for (size_t off = 0; off < 16; off++) {
+      size_t out_off = (off * 3U) & 15U;
+      memcpy(mis_in + off, src, n * sizeof(int32_t));
+      if (zz_verify_all(mis_in + off, n, -17, mis_enc + out_off, ref,
+                        mis_dec + off, "misalign") == -1) {
+        free(mis_in); free(mis_enc); free(mis_dec);
+        goto fail;
+      }
+    }
+    int32_t *ex_in = malloc(n * sizeof(int32_t));
+    uint32_t *ex_enc = malloc(n * sizeof(uint32_t));
+    int32_t *ex_dec = malloc(n * sizeof(int32_t));
+    if (!ex_in || !ex_enc || !ex_dec) {
+      printf("[zigzag exact-heap] OOM\n");
+      free(ex_in); free(ex_enc); free(ex_dec);
+      free(mis_in); free(mis_enc); free(mis_dec);
+      goto fail;
+    }
+    zz_fill_signed(ex_in, n, 1);
+    int rc = zz_verify_all(ex_in, n, INT32_MIN, ex_enc, ref, ex_dec, "exact");
+    free(ex_in); free(ex_enc); free(ex_dec);
+    if (rc == -1) {
+      free(mis_in); free(mis_enc); free(mis_dec);
+      goto fail;
+    }
+  }
+  free(mis_in); free(mis_enc); free(mis_dec);
+
+  // 6. Guard pages (disjoint and in-place flush against PROT_NONE).
+  size_t inPgSz = 0, outPgSz = 0;
+  uint8_t *inPg = guardedpage(&inPgSz);
+  uint8_t *outPg = guardedpage(&outPgSz);
+  if (inPg && outPg && inPgSz >= 67 * sizeof(uint32_t) &&
+      outPgSz >= 67 * sizeof(uint32_t)) {
+    static const size_t g_extra[4] = {64, 65, 66, 67};
+    for (size_t step = 0; step < 35 + 4; step++) {
+      size_t n = (step < 35) ? (step + 1) : g_extra[step - 35];
+      zz_fill_signed(src, n, 4);
+      int32_t *g_in = (int32_t *)(void *)(inPg + inPgSz) - n;
+      uint32_t *g_out = (uint32_t *)(void *)(outPg + outPgSz) - n;
+      int32_t *g_dec = (int32_t *)(void *)(outPg + outPgSz) - n;
+      memcpy(g_in, src, n * sizeof(int32_t));
+      if (zz_verify_all(g_in, n, INT32_MAX, g_out, ref, g_dec, "guard") == -1) {
+        freeguardedpage(inPg, inPgSz); freeguardedpage(outPg, outPgSz);
+        goto fail;
+      }
+      void *g_ip = outPg + outPgSz - n * sizeof(uint32_t);
+      memcpy(g_ip, src, n * sizeof(int32_t));
+      zz_ref_delta_enc(src, ref, n, INT32_MIN);
+      zigzag_delta_encode((const int32_t *)g_ip, (uint32_t *)g_ip, n, INT32_MIN);
+      if (memcmp(g_ip, ref, n * sizeof(uint32_t)) != 0) {
+        printf("[zigzag guard-inplace] delta_encode mismatch n=%zu\n", n);
+        freeguardedpage(inPg, inPgSz); freeguardedpage(outPg, outPgSz);
+        goto fail;
+      }
+      zigzag_delta_decode((const uint32_t *)g_ip, (int32_t *)g_ip, n, INT32_MIN);
+      if (memcmp(g_ip, src, n * sizeof(int32_t)) != 0) {
+        printf("[zigzag guard-inplace] delta_decode mismatch n=%zu\n", n);
+        freeguardedpage(inPg, inPgSz); freeguardedpage(outPg, outPgSz);
+        goto fail;
+      }
+    }
+  }
+  if (inPg) freeguardedpage(inPg, inPgSz);
+  if (outPg) freeguardedpage(outPg, outPgSz);
+
+  free(src); free(enc); free(ref); free(dec); free(ip);
+  return 0;
+
+fail:
+  free(src); free(enc); free(ref); free(dec); free(ip);
+  return -1;
+}
+
 // return -1 in case of failure
 static int basictests(void) {
   uint32_t N = 4096U;
@@ -4499,6 +4746,7 @@ int main(void) {
   if (aqrittests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (compressedbytestests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (zigzagfixturestests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
+  if (zigzag_comprehensive_tests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (compressedbytestests0124() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   printf("Code looks good.\n");
   if (isLittleEndian()) {
