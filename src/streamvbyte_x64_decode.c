@@ -154,4 +154,37 @@ svb_decode_sse41_branchy(uint32_t *out, const uint8_t *__restrict__ keyPtr,
   return dataPtr;
 }
 STREAMVBYTE_UNTARGET_REGION
+
+STREAMVBYTE_TARGET_SSE41
+static uint64_t svb_validate_sse41(const uint8_t *keyPtr, uint32_t vecs) {
+  const __m128i lut =
+      _mm_setr_epi8(0, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 6);
+  const __m128i nibble_mask = _mm_set1_epi8(0x0F);
+  const __m128i zero = _mm_setzero_si128();
+  __m128i total = zero;
+
+  uint32_t remaining = vecs;
+  while (remaining > 0) {
+    // Each nibble adds at most 6 per vector, so 42 * 6 = 252 <= 255.
+    uint32_t chunk = remaining > 42U ? 42U : remaining;
+    __m128i acc_lo = zero;
+    __m128i acc_hi = zero;
+    for (uint32_t i = 0; i < chunk; i++) {
+      __m128i k = _mm_loadu_si128((const __m128i *)keyPtr);
+      __m128i lo = _mm_and_si128(k, nibble_mask);
+      __m128i hi = _mm_and_si128(_mm_srli_epi16(k, 4), nibble_mask);
+      acc_lo = _mm_add_epi8(acc_lo, _mm_shuffle_epi8(lut, lo));
+      acc_hi = _mm_add_epi8(acc_hi, _mm_shuffle_epi8(lut, hi));
+      keyPtr += 16;
+    }
+    total = _mm_add_epi64(total, _mm_sad_epu8(acc_lo, zero));
+    total = _mm_add_epi64(total, _mm_sad_epu8(acc_hi, zero));
+    remaining -= chunk;
+  }
+
+  return (uint64_t)_mm_cvtsi128_si64(total) +
+         (uint64_t)_mm_cvtsi128_si64(_mm_srli_si128(total, 8)) +
+         (uint64_t)vecs * 64;
+}
+STREAMVBYTE_UNTARGET_REGION
 #endif

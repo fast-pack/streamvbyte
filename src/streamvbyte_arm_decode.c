@@ -132,33 +132,28 @@ static const uint8_t *svb_decode_vector_branchy(uint32_t *__restrict__ out,
   return dataPtr;
 }
 
-static uint64_t svb_validate_vector(const uint8_t **keyPtrPtr,
-                                    uint32_t *countPtr) {
-  // Reduce the count by how many we'll process
-  const uint32_t count = *countPtr & ~7U;
-  const uint8_t *keyPtr = *keyPtrPtr;
-  *countPtr &= 7;
-  *keyPtrPtr += count / 4;
+#ifdef STREAMVBYTE_IS_ARM64
+static uint64_t svb_validate_vector(const uint8_t *keyPtr, uint32_t vecs) {
+  const uint8x16_t mask_aa = vdupq_n_u8(0xAA);
+  uint64_t total = 0;
 
-  // Deal with each of the 4 keys in a separate lane
-  static const int32_t shift_vals[4] = {0, -2, -4, -6};
-  const int32x4_t shifts = vld1q_s32(shift_vals);
-  const uint32x4_t mask = vdupq_n_u32(3);
-  uint32x4_t acc0 = vdupq_n_u32(0);
-  uint32x4_t acc1 = vdupq_n_u32(0);
-
-  // Unrolling more than twice doesn't seem to improve performance
-  for (uint32_t c = 0; c < count; c += 8) {
-    uint32x4_t shifted0 = vshlq_u32(vdupq_n_u32(*keyPtr++), shifts);
-    acc0 = vaddq_u32(acc0, vandq_u32(shifted0, mask));
-    uint32x4_t shifted1 = vshlq_u32(vdupq_n_u32(*keyPtr++), shifts);
-    acc1 = vaddq_u32(acc1, vandq_u32(shifted1, mask));
+  uint32_t remaining = vecs;
+  while (remaining > 0) {
+    // vcntq_u8 adds at most 8 per vector, so 31 * 8 = 248 <= 255.
+    uint32_t chunk = remaining > 31U ? 31U : remaining;
+    uint8x16_t acc_pop = vdupq_n_u8(0);
+    uint8x16_t acc_hi = vdupq_n_u8(0);
+    for (uint32_t i = 0; i < chunk; i++) {
+      uint8x16_t k = vld1q_u8(keyPtr);
+      acc_pop = vaddq_u8(acc_pop, vcntq_u8(k));
+      acc_hi = vaddq_u8(acc_hi, vcntq_u8(vandq_u8(k, mask_aa)));
+      keyPtr += 16;
+    }
+    total += (uint64_t)vaddlvq_u8(acc_pop) + (uint64_t)vaddlvq_u8(acc_hi);
+    remaining -= chunk;
   }
 
-  // Accumulate the sums and add the +1 for each element (count)
-  uint64x2_t sum0 = vpaddlq_u32(acc0);
-  uint64x2_t sum1 = vpaddlq_u32(acc1);
-  return vgetq_lane_u64(sum0, 0) + vgetq_lane_u64(sum0, 1) +
-         vgetq_lane_u64(sum1, 0) + vgetq_lane_u64(sum1, 1) + count;
+  return total + (uint64_t)vecs * 64;
 }
+#endif
 #endif

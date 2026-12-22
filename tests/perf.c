@@ -12,6 +12,7 @@
 #include "streamvbytedelta.h"
 
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,6 +109,24 @@ static void bench_zigzag_delta_encode(void *ud) {
 static void bench_zigzag_delta_decode(void *ud) {
   zigzag_ctx *ctx = (zigzag_ctx *)ud;
   zigzag_delta_decode(ctx->encoded, ctx->values, ctx->n, 0);
+}
+
+typedef struct {
+  const uint8_t *buf;
+  size_t compsize;
+  uint32_t n;
+  bool valid;
+} validate_ctx;
+
+static void bench_validate(void *ud) {
+  validate_ctx *ctx = (validate_ctx *)ud;
+  ctx->valid = streamvbyte_validate_stream(ctx->buf, ctx->compsize, ctx->n);
+}
+
+static void bench_validate_0124(void *ud) {
+  validate_ctx *ctx = (validate_ctx *)ud;
+  ctx->valid =
+      streamvbyte_validate_stream_0124(ctx->buf, ctx->compsize, ctx->n);
 }
 
 static void print_aggregate(const char *label, size_t bytes_processed,
@@ -349,6 +368,37 @@ static void run_zigzag_benchmark(uint32_t *values, uint32_t *encoded, size_t n,
   printf("\n");
 }
 
+static void run_validate_benchmark(uint32_t *datain, uint8_t *compressedbuffer,
+                                   uint32_t n, int have_counters) {
+  const struct {
+    const char *label;
+    size_t (*encode)(const uint32_t *, uint32_t, uint8_t *);
+    void (*bench)(void *);
+  } benchmarks[] = {
+      {"validate", streamvbyte_encode, bench_validate},
+      {"val0124", streamvbyte_encode_0124, bench_validate_0124}};
+  counters_bench_parameter params = counters_bench_parameter_default();
+  validate_ctx ctx = {compressedbuffer, 0, n, false};
+
+  srand(12345);
+  fill_log_uniform(datain, n);
+  printf("== validate log-uniform (n=%u) ==\n", n);
+  for (size_t i = 0; i < sizeof(benchmarks) / sizeof(benchmarks[0]); ++i) {
+    ctx.compsize = benchmarks[i].encode(datain, n, compressedbuffer);
+    ctx.valid = false;
+    counters_event_aggregate agg =
+        counters_bench(benchmarks[i].bench, &ctx, &params);
+    if (!ctx.valid) {
+      fprintf(stderr, "  %s failed (n=%u)\n", benchmarks[i].label, n);
+      assert(ctx.valid);
+      exit(EXIT_FAILURE);
+    }
+    print_aggregate(benchmarks[i].label, (size_t)n * sizeof(uint32_t), &agg,
+                    have_counters);
+  }
+  printf("\n");
+}
+
 int main(void) {
   uint32_t *datain = (uint32_t *)malloc(N * sizeof(uint32_t));
   uint8_t *compressedbuffer = (uint8_t *)malloc((size_t)N * 5);
@@ -393,6 +443,9 @@ int main(void) {
 
   run_zigzag_benchmark(datain, recovdata, 4096, have_counters);
   run_zigzag_benchmark(datain, recovdata, N, have_counters);
+
+  run_validate_benchmark(datain, compressedbuffer, 4096, have_counters);
+  run_validate_benchmark(datain, compressedbuffer, N, have_counters);
 
   free(datain);
   free(compressedbuffer);
