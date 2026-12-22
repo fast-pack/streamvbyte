@@ -284,7 +284,7 @@ static inline uint32_t dynamic_streamvbyte_detect_supported_architectures(void) 
 #if defined(__cplusplus)
 #include <atomic>
 static inline uint32_t streamvbyte_detect_supported_architectures(void) {
-    static std::atomic<int> buffer{streamvbyte_UNINITIALIZED};
+    static std::atomic<uint32_t> buffer{streamvbyte_UNINITIALIZED};
     if(buffer == streamvbyte_UNINITIALIZED) {
       buffer = dynamic_streamvbyte_detect_supported_architectures();
     }
@@ -293,7 +293,7 @@ static inline uint32_t streamvbyte_detect_supported_architectures(void) {
 #elif defined(_MSC_VER) && !defined(__clang__)
 // Visual Studio does not support C11 atomics.
 static inline uint32_t streamvbyte_detect_supported_architectures(void) {
-    static int buffer = streamvbyte_UNINITIALIZED;
+    static uint32_t buffer = streamvbyte_UNINITIALIZED;
     if(buffer == streamvbyte_UNINITIALIZED) {
       buffer = dynamic_streamvbyte_detect_supported_architectures();
     }
@@ -308,7 +308,7 @@ static inline uint32_t streamvbyte_detect_supported_architectures(void) {
 #if __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
     static _Atomic uint32_t buffer = streamvbyte_UNINITIALIZED;
 #else
-    static int buffer = streamvbyte_UNINITIALIZED;
+    static uint32_t buffer = streamvbyte_UNINITIALIZED;
 #endif
 
 #if __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
