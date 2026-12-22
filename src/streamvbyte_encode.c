@@ -180,9 +180,16 @@ size_t streamvbyte_compressedbytes(const uint32_t* in, uint32_t length) {
 }
 
 size_t streamvbyte_compressedbytes_0124(const uint32_t* in, uint32_t length) {
+   if (length == 0)
+      return 0;
    // number of control bytes:
    size_t cb = (length + 3) / 4;
 
+#ifdef STREAMVBYTE_X64
+   if (streamvbyte_sse41()) {
+      return cb + svb_data_bytes_0124_SSE41(in, length);
+   }
+#endif
 #ifdef STREAMVBYTE_IS_ARM64
    return cb + svb_data_bytes_0124_neon(in, length);
 #else

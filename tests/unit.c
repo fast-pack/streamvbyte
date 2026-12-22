@@ -520,9 +520,19 @@ static void cb_fill_pattern(uint32_t *buf, uint32_t n, uint32_t pat) {
       uint32_t r = cb_xorshift32(&s);
       buf[i] = x >> (r & 31U);
     }
-  } else {
+  } else if (pat == 11U) {
     for (uint32_t i = 0; i < n; i++) {
       buf[i] = (i & 1U) ? 0x10000U : 0xFFU;
+    }
+  } else {
+    uint32_t s = 0x85EBCA6BU;
+    uint32_t nz = 0U;
+    for (uint32_t i = 0; i < n; i++) {
+      if ((cb_xorshift32(&s) % 20U) < 3U) {
+        buf[i] = cb_boundaries[1U + (nz++ & 15U)];
+      } else {
+        buf[i] = 0U;
+      }
     }
   }
 }
@@ -613,7 +623,7 @@ static bool cb_check_guard(const cb_format *f, uint8_t *page, size_t pageSize,
 }
 
 static int run_compressedbytes_suite(const cb_format *f) {
-  enum { CB_MAX_N = 100003 };
+  enum { CB_MAX_N = 262128 };
   uint32_t *work = malloc((size_t)CB_MAX_N * sizeof(uint32_t));
   if (!work) {
     printf("[compressedbytes] %s OOM\n", f->name);
@@ -627,11 +637,13 @@ static int run_compressedbytes_suite(const cb_format *f) {
     goto fail;
   }
 
-  // 2 & 7. Length x pattern sweep (includes large n=100003 for all P0-P11).
-  static const uint32_t extra_lens[8] = {511U,  512U,  513U,  1023U,
-                                         1024U, 1025U, 4099U, 100003U};
+  // 2 & 7. Length x pattern sweep (includes chunk flush boundaries for P0-P12).
+  static const uint32_t extra_lens[15] = {
+      511U,    512U,    513U,    1023U,   1024U,
+      1025U,   4099U,   100003U, 131055U, 131056U,
+      131057U, 131072U, 262111U, 262112U, 262113U};
   for (uint32_t n = 0U; n <= 260U; n++) {
-    for (uint32_t pat = 0U; pat < 12U; pat++) {
+    for (uint32_t pat = 0U; pat < 13U; pat++) {
       cb_fill_pattern(work, n, pat);
       if (!cb_check_heap(f, work, n, 0, "sweep")) {
         goto fail;
@@ -640,7 +652,7 @@ static int run_compressedbytes_suite(const cb_format *f) {
   }
   for (size_t li = 0; li < sizeof(extra_lens) / sizeof(extra_lens[0]); li++) {
     uint32_t n = extra_lens[li];
-    for (uint32_t pat = 0U; pat < 12U; pat++) {
+    for (uint32_t pat = 0U; pat < 13U; pat++) {
       cb_fill_pattern(work, n, pat);
       if (!cb_check_heap(f, work, n, 0, "sweep-large")) {
         goto fail;
@@ -751,8 +763,8 @@ static int run_compressedbytes_suite(const cb_format *f) {
     }
   }
   if (page) {
-    static const uint32_t guard_pats[3] = {8U, 9U, 10U};
-    for (size_t pi = 0; pi < 3; pi++) {
+    static const uint32_t guard_pats[4] = {8U, 9U, 10U, 12U};
+    for (size_t pi = 0; pi < sizeof(guard_pats) / sizeof(guard_pats[0]); pi++) {
       for (uint32_t n = 1U; n <= 260U; n++) {
         cb_fill_pattern(work, n, guard_pats[pi]);
         if (!cb_check_guard(f, page, pageSize, work, n, "guard")) {
