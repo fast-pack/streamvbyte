@@ -25,16 +25,27 @@ static inline uint8x16_t _decode_neon(const uint8_t key,
   return data;
 }
 
-static inline uint32x4_t svb_write_neon_d1(uint32_t *out, uint32x4_t curr,
-                                           uint32x4_t prev, uint32x4_t zero) {
-  uint32x4_t add1 = vextq_u32(zero, curr, 3);
-  uint32x4_t p_last = vdupq_laneq_u32(prev, 3);
-  curr = vaddq_u32(curr, add1);
-  uint32x4_t add2 = vextq_u32(zero, curr, 2);
-  curr = vaddq_u32(curr, p_last);
-  curr = vaddq_u32(curr, add2);
-  vst1q_u32(out, curr);
-  return curr;
+// Returns the prefix sums of the lanes of curr: [A, A+B, A+B+C, A+B+C+D].
+static inline uint32x4_t svb_prefix_neon(uint32x4_t curr, uint32x4_t zero) {
+  curr = vaddq_u32(curr, vextq_u32(zero, curr, 3));
+  return vaddq_u32(curr, vextq_u32(zero, curr, 2));
+}
+
+// Writes the prefix sums of the 8 deltas in c0 and c1, starting from the
+// last lane of prev, and returns them with the last sum in lane 3. The
+// prefix sums within each quad do not depend on prev, so the loop-carried
+// dependency is three operations per two quads (add, add, broadcast)
+// instead of three per quad.
+static inline uint32x4_t svb_write2_neon_d1(uint32_t *out, uint32x4_t c0,
+                                            uint32x4_t c1, uint32x4_t prev,
+                                            uint32x4_t zero) {
+  uint32x4_t p = vdupq_laneq_u32(prev, 3);
+  c0 = svb_prefix_neon(c0, zero);
+  c1 = svb_prefix_neon(c1, zero);
+  vst1q_u32(out, vaddq_u32(c0, p));
+  c1 = vaddq_u32(c1, vaddq_u32(p, vdupq_laneq_u32(c0, 3)));
+  vst1q_u32(out + 4, c1);
+  return c1;
 }
 
 static inline uint32x4_t svb_write_16bit_neon_d1(uint32_t *out,
@@ -85,11 +96,11 @@ svb_decode_neon_d1_init(uint32_t *out, const uint8_t *__restrict__ keyPtr,
         continue;
       }
 
-      for (int i = 0; i < 8; ++i) {
-        uint8_t key = (uint8_t)(keys >> (8 * i));
-        uint8x16_t data = _decode_neon(key, &dataPtr);
-        Prev = svb_write_neon_d1(out + 4 * i, vreinterpretq_u32_u8(data), Prev,
-                                 zero);
+      for (int i = 0; i < 8; i += 2) {
+        uint8x16_t d0 = _decode_neon((uint8_t)(keys >> (8 * i)), &dataPtr);
+        uint8x16_t d1 = _decode_neon((uint8_t)(keys >> (8 * i + 8)), &dataPtr);
+        Prev = svb_write2_neon_d1(out + 4 * i, vreinterpretq_u32_u8(d0),
+                                  vreinterpretq_u32_u8(d1), Prev, zero);
       }
       out += 32;
     }
@@ -100,19 +111,6 @@ svb_decode_neon_d1_init(uint32_t *out, const uint8_t *__restrict__ keyPtr,
   uint32_t consumedkeys = keybytes - (keybytes & 7);
   return svb_decode_scalar_d1_init(out, keyPtr + consumedkeys, dataPtr,
                                    count & 31, prev);
-}
-
-// Like svb_write_neon_d1, but adds the previous value last, so that the
-// loop-carried dependency is only a lane broadcast and an addition.
-static inline uint32x4_t svb_write_neon_d1_short_chain(uint32_t *out,
-                                                       uint32x4_t curr,
-                                                       uint32x4_t prev,
-                                                       uint32x4_t zero) {
-  curr = vaddq_u32(curr, vextq_u32(zero, curr, 3)); // [A AB BC CD]
-  curr = vaddq_u32(curr, vextq_u32(zero, curr, 2)); // [A AB ABC ABCD]
-  curr = vaddq_u32(curr, vdupq_laneq_u32(prev, 3));
-  vst1q_u32(out, curr);
-  return curr;
 }
 
 // Same as svb_decode_neon_d1_init, but a block of 32 4-byte integers (8 key
@@ -136,17 +134,18 @@ svb_decode_neon_d1_branchy(uint32_t *out, const uint8_t *__restrict__ keyPtr,
                                        Prev, zero16);
       dataPtr += 32;
     } else if (keys == ~UINT64_C(0)) { // 32 4-byte deltas: no shuffle
-      for (int i = 0; i < 8; i++)
-        Prev = svb_write_neon_d1_short_chain(
-            out + 4 * i, vreinterpretq_u32_u8(vld1q_u8(dataPtr + 16 * i)), Prev,
-            zero);
+      for (int i = 0; i < 8; i += 2)
+        Prev = svb_write2_neon_d1(
+            out + 4 * i, vreinterpretq_u32_u8(vld1q_u8(dataPtr + 16 * i)),
+            vreinterpretq_u32_u8(vld1q_u8(dataPtr + 16 * i + 16)), Prev, zero);
       dataPtr += 128;
     } else {
-      for (int i = 0; i < 8; ++i) {
-        uint8x16_t data = _decode_neon((uint8_t)keys, &dataPtr);
-        Prev = svb_write_neon_d1(out + 4 * i, vreinterpretq_u32_u8(data), Prev,
-                                 zero);
-        keys >>= 8;
+      for (int i = 0; i < 8; i += 2) {
+        uint8x16_t d0 = _decode_neon((uint8_t)keys, &dataPtr);
+        uint8x16_t d1 = _decode_neon((uint8_t)(keys >> 8), &dataPtr);
+        Prev = svb_write2_neon_d1(out + 4 * i, vreinterpretq_u32_u8(d0),
+                                  vreinterpretq_u32_u8(d1), Prev, zero);
+        keys >>= 16;
       }
     }
   }

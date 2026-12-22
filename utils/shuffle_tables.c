@@ -57,19 +57,21 @@ static void decoder_permutation(uint8_t *table) {
   }
 }
 
-// produces the encoder permutation tables
-// table should point at 256*16 bytes
+// produces the encoder permutation table (shuf_lut), indexed by the low
+// 6 bits of the key: the last integer is always copied whole.
+// table should point at 64*16 bytes
 // length should point at 256 bytes initialized with init_lengths
 static void encoder_permutation(uint8_t *table, uint8_t *lengths) {
   uint8_t *p = table;
-  for(int code = 0; code < 256; code++) {
+  for(int code = 0; code < 64; code++) {
+    int full_code = code | 0xC0;
     for(int i = 0; i < 4; i++ ) {
-      int c = extract(code, i);
+      int c = extract(full_code, i);
       int j;
       for( j = 0; j <= c; j++ )
         *p++ = 4*i + j;
     }
-    for( int i = lengths[code]; i < 16; i++ )
+    for( int i = lengths[full_code]; i < 16; i++ )
       *p++ = -1;
   }
 }
@@ -182,8 +184,15 @@ int main(int argc, char **argv) {
   printf("};\n\n");
 
   printf("// encoding:\n");
-  printf("static uint8_t encodingShuffleTable[256][16] = {\n");
-  print_permutation(encoder_table);
+  if (0 == strcmp(argv[1], "1234")) {
+    printf("static const uint8_t shuf_lut[64*16] = {\n");
+    for (int i = 0; i < 64 * 16; i++)
+      printf("%s0x%02X%s", i % 16 ? " " : "\t", encoder_table[i],
+             i == 64 * 16 - 1 ? "\n" : (i % 16 == 15 ? ",\n" : ","));
+  } else {
+    printf("static uint8_t encodingShuffleTable[256][16] = {\n");
+    print_permutation(encoder_table);
+  }
   printf("};\n");
   return 0;
 

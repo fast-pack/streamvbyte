@@ -28,15 +28,16 @@ static inline size_t streamvbyte_encode4(uint32x4_t data, uint8_t *__restrict__ 
 
   uint32x2_t mulshift = vreinterpret_u32_u8(lobytes);
 
-  uint32_t codeAndLength[2];
-  vst1_u32(codeAndLength, vmul_u32(mulshift, Aggregators));
-
-  uint32_t code = codeAndLength[0] >> 24;
-  size_t length = 4 + (codeAndLength[1] >> 24);
+  // Lane 0 holds the key in its top byte, lane 1 the data length minus 4:
+  // move both to a general-purpose register at once.
+  uint64_t codeAndLength =
+      vget_lane_u64(vreinterpret_u64_u32(vmul_u32(mulshift, Aggregators)), 0);
+  uint8_t code = (uint8_t)(codeAndLength >> 24);
+  size_t length = 4 + (size_t)(codeAndLength >> 56);
 
   // shuffle in 8-byte chunks
   uint8x16_t databytes = vreinterpretq_u8_u32(data);
-  uint8x16_t encodingShuffle = vld1q_u8((uint8_t *) &encodingShuffleTable[code]);
+  uint8x16_t encodingShuffle = vld1q_u8(&shuf_lut[(code & 0x3F) * 16]);
 #ifdef STREAMVBYTE_IS_ARM64
   vst1q_u8(outData, vqtbl1q_u8(databytes, encodingShuffle));
 #else
@@ -45,7 +46,7 @@ static inline size_t streamvbyte_encode4(uint32x4_t data, uint8_t *__restrict__ 
   vst1_u8(outData + 8, vtbl2_u8(datahalves, vget_high_u8(encodingShuffle)));
 #endif
 
-  *outCode = (uint8_t) code;
+  *outCode = code;
   return length;
 }
 
