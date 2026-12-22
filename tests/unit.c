@@ -2,6 +2,7 @@
 #include "streamvbyte_zigzag.h"
 #include "streamvbytedelta.h"
 #include "streamvbyte_isadetection.h"
+#include "streamvbyte_shuffle_tables_decode.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -4593,6 +4594,18 @@ static int test_x64_cpuid(void) {
   return 0;
 }
 
+static int test_shuffle_table_alignment_macro(void) {
+  (void)lengthTable[0];
+  for (size_t k = 0; k < 256; k++) {
+    if (((uintptr_t)&shuffleTable[k] & 15U) != 0) {
+      printf("[shuffle_table_alignment] shuffleTable[%zu] not 16-byte aligned\n",
+             k);
+      return -1;
+    }
+  }
+  return 0;
+}
+
 int main(void) {
   if (!unpaddedtests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (!branchytests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
@@ -4622,6 +4635,7 @@ int main(void) {
   if (zigzagfixturestests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (compressedbytestests0124() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (test_x64_cpuid() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
+  if (test_shuffle_table_alignment_macro() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   printf("Code looks good.\n");
   if (isLittleEndian()) {
     printf("And you have a little endian architecture.\n");

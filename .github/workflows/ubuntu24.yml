@@ -37,7 +37,7 @@ jobs:
         run: |
           mkdir buildrelease &&
           cd buildrelease &&
-          cmake .. -DCMAKE_BUILD_TYPE=Release -DSTREAMVBYTE_ENABLE_EXAMPLES=ON -DSTREAMVBYTE_ENABLE_TESTS=ON -DSTREAMVBYTE_WALL=ON -DSTREAMVBYTE_WERROR=ON &&
+          cmake .. -DCMAKE_BUILD_TYPE=Release -DSTREAMVBYTE_ENABLE_EXAMPLES=ON -DSTREAMVBYTE_ENABLE_TESTS=ON -DSTREAMVBYTE_WALL=ON -DSTREAMVBYTE_WERROR=ON -DCMAKE_C_COMPILER=${{matrix.compiler}} &&
           cmake --build .   &&
           ctest --output-on-failure
 
@@ -45,7 +45,7 @@ jobs:
         run: |
           mkdir buildundefsani &&
           cd buildundefsani &&
-          cmake .. -DSTREAMVBYTE_SANITIZE_UNDEFINED=ON -DCMAKE_BUILD_TYPE=buildundefsani -DSTREAMVBYTE_ENABLE_EXAMPLES=ON -DSTREAMVBYTE_ENABLE_TESTS=ON -DSTREAMVBYTE_WALL=ON -DSTREAMVBYTE_WERROR=ON &&
+          cmake .. -DSTREAMVBYTE_SANITIZE_UNDEFINED=ON -DCMAKE_BUILD_TYPE=buildundefsani -DSTREAMVBYTE_ENABLE_EXAMPLES=ON -DSTREAMVBYTE_ENABLE_TESTS=ON -DSTREAMVBYTE_WALL=ON -DSTREAMVBYTE_WERROR=ON -DCMAKE_C_COMPILER=${{matrix.compiler}} &&
           cmake --build .   &&
           ctest --output-on-failure
 
@@ -54,3 +54,15 @@ jobs:
           cmake -S . -B buildaddresssani -DCMAKE_BUILD_TYPE=Debug -DSTREAMVBYTE_SANITIZE=ON -DSTREAMVBYTE_ENABLE_TESTS=ON -DSTREAMVBYTE_WALL=ON -DSTREAMVBYTE_WERROR=ON -DCMAKE_C_COMPILER=${{matrix.compiler}}
           cmake --build buildaddresssani --target unit
           ctest --test-dir buildaddresssani --output-on-failure
+
+      - name: Use cmake (SSE4.1, AVX2, and optimized UBSan)
+        run: |
+          for flag in -msse4.1 -mavx2; do
+            dir="build${flag#-}"
+            cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$flag" -DSTREAMVBYTE_ENABLE_TESTS=ON -DSTREAMVBYTE_WALL=ON -DSTREAMVBYTE_WERROR=ON -DCMAKE_C_COMPILER=${{matrix.compiler}}
+            cmake --build "$dir" --target unit
+            ctest --test-dir "$dir" --output-on-failure
+          done
+          cmake -S . -B buildubsanopt -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_FLAGS="-mavx2" -DSTREAMVBYTE_SANITIZE_UNDEFINED=ON -DSTREAMVBYTE_ENABLE_TESTS=ON -DSTREAMVBYTE_WALL=ON -DSTREAMVBYTE_WERROR=ON -DCMAKE_C_COMPILER=${{matrix.compiler}}
+          cmake --build buildubsanopt --target unit
+          ctest --test-dir buildubsanopt --output-on-failure
