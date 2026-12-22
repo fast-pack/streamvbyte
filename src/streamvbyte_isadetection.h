@@ -138,10 +138,15 @@ static inline void cpuid(uint32_t *eax, uint32_t *ebx, uint32_t *ecx,
   *edx = (uint32_t)cpu_info[3];
 #elif defined(HAVE_GCC_GET_CPUID) && defined(USE_GCC_GET_CPUID)
   uint32_t level = *eax, subleaf = *ecx;
-  __get_cpuid_count(level, subleaf, eax, ebx, ecx, edx);
+  if (!__get_cpuid_count(level, subleaf, eax, ebx, ecx, edx)) {
+    *eax = 0;
+    *ebx = 0;
+    *ecx = 0;
+    *edx = 0;
+  }
 #else
   uint32_t a = *eax, b, c = *ecx, d;
-  __asm__("cpuid\n\t" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+  __asm__ __volatile__("cpuid\n\t" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
   *eax = a;
   *ebx = b;
   *ecx = c;
@@ -151,45 +156,55 @@ static inline void cpuid(uint32_t *eax, uint32_t *ebx, uint32_t *ecx,
 
 static inline uint32_t dynamic_streamvbyte_detect_supported_architectures(void) {
   uint32_t eax, ebx, ecx, edx;
+  uint32_t max_leaf;
   uint32_t host_isa = 0x0;
   // Can be found on Intel ISA Reference for CPUID
-  static uint32_t cpuid_ssse3_bit = 1 << 9;      ///< @private bit  9 of ECX for EAX=0x1
-  static uint32_t cpuid_avx2_bit = 1 << 5;      ///< @private Bit 5 of EBX for EAX=0x7
-  static uint32_t cpuid_bmi1_bit = 1 << 3;      ///< @private bit 3 of EBX for EAX=0x7
-  static uint32_t cpuid_bmi2_bit = 1 << 8;      ///< @private bit 8 of EBX for EAX=0x7
-  static uint32_t cpuid_sse41_bit = 1 << 19;    ///< @private bit 20 of ECX for EAX=0x1
-  static uint32_t cpuid_sse42_bit = 1 << 20;    ///< @private bit 20 of ECX for EAX=0x1
-  static uint32_t cpuid_pclmulqdq_bit = 1 << 1; ///< @private bit  1 of ECX for EAX=0x1
-  // ECX for EAX=0x7
-  eax = 0x7;
+  static const uint32_t cpuid_ssse3_bit = 1u << 9;      ///< @private bit  9 of ECX for EAX=0x1
+  static const uint32_t cpuid_avx2_bit = 1u << 5;       ///< @private bit  5 of EBX for EAX=0x7
+  static const uint32_t cpuid_bmi1_bit = 1u << 3;       ///< @private bit  3 of EBX for EAX=0x7
+  static const uint32_t cpuid_bmi2_bit = 1u << 8;       ///< @private bit  8 of EBX for EAX=0x7
+  static const uint32_t cpuid_sse41_bit = 1u << 19;     ///< @private bit 19 of ECX for EAX=0x1
+  static const uint32_t cpuid_sse42_bit = 1u << 20;     ///< @private bit 20 of ECX for EAX=0x1
+  static const uint32_t cpuid_pclmulqdq_bit = 1u << 1;  ///< @private bit  1 of ECX for EAX=0x1
+
+  eax = 0x0;
   ecx = 0x0;
   cpuid(&eax, &ebx, &ecx, &edx);
-  if (ebx & cpuid_avx2_bit) {
-    host_isa |= streamvbyte_AVX2;
-  }
-  if (ebx & cpuid_bmi1_bit) {
-    host_isa |= streamvbyte_BMI1;
+  max_leaf = eax;
+
+  if (max_leaf >= 0x7) {
+    // EBX for EAX=0x7, ECX=0
+    eax = 0x7;
+    ecx = 0x0;
+    cpuid(&eax, &ebx, &ecx, &edx);
+    if (ebx & cpuid_avx2_bit) {
+      host_isa |= streamvbyte_AVX2;
+    }
+    if (ebx & cpuid_bmi1_bit) {
+      host_isa |= streamvbyte_BMI1;
+    }
+    if (ebx & cpuid_bmi2_bit) {
+      host_isa |= streamvbyte_BMI2;
+    }
   }
 
-  if (ebx & cpuid_bmi2_bit) {
-    host_isa |= streamvbyte_BMI2;
-  }
-
-  // EBX for EAX=0x1
-  eax = 0x1;
-  ecx = 0x0;
-  cpuid(&eax, &ebx, &ecx, &edx);
-  if (ecx & cpuid_ssse3_bit) {
-    host_isa |= streamvbyte_SSSE3;
-  }
-  if (ecx & cpuid_sse42_bit) {
-    host_isa |= streamvbyte_SSE42;
-  }
-  if (ecx & cpuid_sse41_bit) {
-    host_isa |= streamvbyte_SSE41;
-  }
-  if (ecx & cpuid_pclmulqdq_bit) {
-    host_isa |= streamvbyte_PCLMULQDQ;
+  if (max_leaf >= 0x1) {
+    // ECX for EAX=0x1
+    eax = 0x1;
+    ecx = 0x0;
+    cpuid(&eax, &ebx, &ecx, &edx);
+    if (ecx & cpuid_ssse3_bit) {
+      host_isa |= streamvbyte_SSSE3;
+    }
+    if (ecx & cpuid_sse42_bit) {
+      host_isa |= streamvbyte_SSE42;
+    }
+    if (ecx & cpuid_sse41_bit) {
+      host_isa |= streamvbyte_SSE41;
+    }
+    if (ecx & cpuid_pclmulqdq_bit) {
+      host_isa |= streamvbyte_PCLMULQDQ;
+    }
   }
 
   return host_isa;
@@ -254,7 +269,7 @@ static inline uint32_t streamvbyte_detect_supported_architectures(void) {
 #endif // defined(_MSC_VER) && !defined(__clang__)
 
 
-#if defined(__SSE4_1__)
+#if defined(__SSE4_1__) || defined(__AVX__)
 static inline bool streamvbyte_sse41(void) {
   return true;
 }
