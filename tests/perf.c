@@ -388,6 +388,9 @@ int main(void) {
   run_delta_benchmark("delta: full-range uint32_t (mostly 4-byte)",
                       fill_full_range, datain, compressedbuffer, recovdata,
                       have_counters);
+  run_delta_benchmark("delta: four-byte values [2^24,2^32) (4-byte)",
+                      fill_four_byte, datain, compressedbuffer, recovdata,
+                      have_counters);
   run_delta_benchmark("delta: small values [0,256) (1-byte)", fill_small,
                       datain, compressedbuffer, recovdata, have_counters);
 
