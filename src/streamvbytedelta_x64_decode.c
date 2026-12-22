@@ -13,7 +13,7 @@ static inline __m128i svb_decode_sse41(uint32_t key,
                                   const uint8_t *__restrict__ *dataPtrPtr) {
   uint8_t len = lengthTable[key];
   __m128i Data = _mm_loadu_si128((const __m128i *)*dataPtrPtr);
-  __m128i Shuf = *(__m128i *)&shuffleTable[key];
+  __m128i Shuf = _mm_loadu_si128((const __m128i *)&shuffleTable[key]);
 
   Data = _mm_shuffle_epi8(Data, Shuf);
   *dataPtrPtr += len;
@@ -88,13 +88,13 @@ static const uint8_t *svb_decode_sse41_d1_init(uint32_t *out,
       // faster 16-bit delta since we only have 8-bit values
       if (!keys) { // 32 1-byte ints in a row
 
-        Data = _mm_cvtepu8_epi16(_mm_lddqu_si128((const __m128i *)(dataPtr)));
+        Data = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *)(dataPtr)));
         Prev = svb_write_16bit_sse41_d1(out, Data, Prev);
-        Data = _mm_cvtepu8_epi16(_mm_lddqu_si128((const __m128i *)(dataPtr + 8)));
+        Data = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *)(dataPtr + 8)));
         Prev = svb_write_16bit_sse41_d1(out + 8, Data, Prev);
-        Data = _mm_cvtepu8_epi16(_mm_lddqu_si128((const __m128i *)(dataPtr + 16)));
+        Data = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *)(dataPtr + 16)));
         Prev = svb_write_16bit_sse41_d1(out + 16, Data, Prev);
-        Data = _mm_cvtepu8_epi16(_mm_lddqu_si128((const __m128i *)(dataPtr + 24)));
+        Data = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *)(dataPtr + 24)));
         Prev = svb_write_16bit_sse41_d1(out + 24, Data, Prev);
         out += 32;
         dataPtr += 32;
@@ -130,11 +130,11 @@ static const uint8_t *svb_decode_sse41_d1_init(uint32_t *out,
       uint64_t keys = nextkeys;
       // faster 16-bit delta since we only have 8-bit values
       if (!keys) { // 32 1-byte ints in a row
-        Data = _mm_cvtepu8_epi16(_mm_lddqu_si128((const __m128i *)(dataPtr)));
+        Data = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *)(dataPtr)));
         Prev = svb_write_16bit_sse41_d1(out, Data, Prev);
-        Data = _mm_cvtepu8_epi16(_mm_lddqu_si128((const __m128i *)(dataPtr + 8)));
+        Data = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *)(dataPtr + 8)));
         Prev = svb_write_16bit_sse41_d1(out + 8, Data, Prev);
-        Data = _mm_cvtepu8_epi16(_mm_lddqu_si128((const __m128i *)(dataPtr + 16)));
+        Data = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *)(dataPtr + 16)));
         Prev = svb_write_16bit_sse41_d1(out + 16, Data, Prev);
         Data = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *)(dataPtr + 24)));
         Prev = svb_write_16bit_sse41_d1(out + 24, Data, Prev);

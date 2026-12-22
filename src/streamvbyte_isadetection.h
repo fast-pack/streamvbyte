@@ -131,14 +131,14 @@ static inline void cpuid(uint32_t *eax, uint32_t *ebx, uint32_t *ecx,
 
 #if defined(_MSC_VER)
   int cpu_info[4];
-  __cpuid(cpu_info, (int)*eax);
+  __cpuidex(cpu_info, (int)*eax, (int)*ecx);
   *eax = (uint32_t)cpu_info[0];
   *ebx = (uint32_t)cpu_info[1];
   *ecx = (uint32_t)cpu_info[2];
   *edx = (uint32_t)cpu_info[3];
 #elif defined(HAVE_GCC_GET_CPUID) && defined(USE_GCC_GET_CPUID)
-  uint32_t level = *eax;
-  __get_cpuid(level, eax, ebx, ecx, edx);
+  uint32_t level = *eax, subleaf = *ecx;
+  __get_cpuid_count(level, subleaf, eax, ebx, ecx, edx);
 #else
   uint32_t a = *eax, b, c = *ecx, d;
   __asm__("cpuid\n\t" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
@@ -153,7 +153,7 @@ static inline uint32_t dynamic_streamvbyte_detect_supported_architectures(void) 
   uint32_t eax, ebx, ecx, edx;
   uint32_t host_isa = 0x0;
   // Can be found on Intel ISA Reference for CPUID
-  static uint32_t cpuid_ssse3_bit = 1 << 1;      ///< @private Bit 1 of EBX for EAX=0x7
+  static uint32_t cpuid_ssse3_bit = 1 << 9;      ///< @private bit  9 of ECX for EAX=0x1
   static uint32_t cpuid_avx2_bit = 1 << 5;      ///< @private Bit 5 of EBX for EAX=0x7
   static uint32_t cpuid_bmi1_bit = 1 << 3;      ///< @private bit 3 of EBX for EAX=0x7
   static uint32_t cpuid_bmi2_bit = 1 << 8;      ///< @private bit 8 of EBX for EAX=0x7
@@ -177,6 +177,7 @@ static inline uint32_t dynamic_streamvbyte_detect_supported_architectures(void) 
 
   // EBX for EAX=0x1
   eax = 0x1;
+  ecx = 0x0;
   cpuid(&eax, &ebx, &ecx, &edx);
   if (ecx & cpuid_ssse3_bit) {
     host_isa |= streamvbyte_SSSE3;
@@ -209,7 +210,7 @@ static inline uint32_t dynamic_streamvbyte_detect_supported_architectures(void) 
 #if defined(__cplusplus)
 #include <atomic>
 static inline uint32_t streamvbyte_detect_supported_architectures(void) {
-    static std::atomic<int> buffer{streamvbyte_UNINITIALIZED};
+    static std::atomic<uint32_t> buffer{streamvbyte_UNINITIALIZED};
     if(buffer == streamvbyte_UNINITIALIZED) {
       buffer = dynamic_streamvbyte_detect_supported_architectures();
     }
@@ -218,7 +219,7 @@ static inline uint32_t streamvbyte_detect_supported_architectures(void) {
 #elif defined(_MSC_VER) && !defined(__clang__)
 // Visual Studio does not support C11 atomics.
 static inline uint32_t streamvbyte_detect_supported_architectures(void) {
-    static int buffer = streamvbyte_UNINITIALIZED;
+    static uint32_t buffer = streamvbyte_UNINITIALIZED;
     if(buffer == streamvbyte_UNINITIALIZED) {
       buffer = dynamic_streamvbyte_detect_supported_architectures();
     }
@@ -233,7 +234,7 @@ static inline uint32_t streamvbyte_detect_supported_architectures(void) {
 #if __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
     static _Atomic uint32_t buffer = streamvbyte_UNINITIALIZED;
 #else
-    static int buffer = streamvbyte_UNINITIALIZED;
+    static uint32_t buffer = streamvbyte_UNINITIALIZED;
 #endif
 
 #if __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
@@ -311,11 +312,6 @@ static inline uint32_t streamvbyte_detect_supported_architectures(void) {
 #endif
 
 #define STREAMVBYTE_TARGET_SSE41 STREAMVBYTE_TARGET_REGION("sse4.1")
-
-#ifdef __sse41___
-#undef STREAMVBYTE_TARGET_SSE41
-#define STREAMVBYTE_TARGET_SSE41
-#endif
 
 #if defined(__clang__) || defined(__GNUC__)
 #define STREAMVBYTE_ASSUME_ALIGNED(P, A) __builtin_assume_aligned((P), (A))

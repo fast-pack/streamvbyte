@@ -97,6 +97,8 @@ STREAMVBYTE_UNTARGET_REGION
 #endif
 
 size_t streamvbyte_encode_0124(const uint32_t *in, uint32_t count, uint8_t *out) {
+  if (count == 0)
+    return 0;
   uint8_t *keyPtr = out;
   uint32_t keyLen = (count + 3) / 4;  // 2-bits rounded to full byte
   uint8_t *dataPtr = keyPtr + keyLen; // variable byte data after all keys
