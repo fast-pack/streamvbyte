@@ -28,40 +28,40 @@ static inline void svb_write_sse41(uint32_t *out, __m128i Vec) {
 }
 STREAMVBYTE_UNTARGET_REGION
 
+// Writes the prefix sums of the 4 deltas in Vec starting from broadcast
+// Prev = [P, P, P, P], and returns the updated broadcast running total
+// [P + sum(Vec), ...]. The intra-quad prefix sum and lane broadcast do not
+// depend on Prev, leaving a single paddd on the loop-carried chain.
 STREAMVBYTE_TARGET_SSE41
-static __m128i svb_write_sse41_d1(uint32_t *out, __m128i Vec, __m128i Prev) {
-  __m128i Add = _mm_slli_si128(Vec, 4); // Cycle 1: [- A B C] (already done)
-  Prev = _mm_shuffle_epi32(Prev, BroadcastLastXMM); // Cycle 2: [P P P P]
-  Vec = _mm_add_epi32(Vec, Add);                    // Cycle 2: [A AB BC CD]
-  Add = _mm_slli_si128(Vec, 8);                     // Cycle 3: [- - A AB]
-  Vec = _mm_add_epi32(Vec, Prev);                   // Cycle 3: [PA PAB PBC PCD]
-  Vec = _mm_add_epi32(Vec, Add); // Cycle 4: [PA PAB PABC PABCD]
-
-  svb_write_sse41(out, Vec);
-  return Vec;
+static inline __m128i svb_write_sse41_d1(uint32_t *out, __m128i Vec,
+                                         __m128i Prev) {
+  Vec = _mm_add_epi32(Vec, _mm_slli_si128(Vec, 4));       // [A, AB, BC, CD]
+  Vec = _mm_add_epi32(Vec, _mm_slli_si128(Vec, 8));       // [A, AB, ABC, ABCD]
+  __m128i Sum = _mm_shuffle_epi32(Vec, BroadcastLastXMM); // [ABCD x 4]
+  svb_write_sse41(out, _mm_add_epi32(Vec, Prev));
+  return _mm_add_epi32(Prev, Sum);
 }
 STREAMVBYTE_UNTARGET_REGION
 
 
+// Writes the prefix sums of 8 one-byte deltas (zero-extended to 16-bit lanes
+// in Vec) starting from broadcast Prev = [P, P, P, P], and returns the updated
+// broadcast running total [P + sum(Vec), ...]. All 16-bit prefix sums are at
+// most 4 * 255 = 1020 < 65535, so 16-bit additions never overflow.
 STREAMVBYTE_TARGET_SSE41
 static inline __m128i svb_write_16bit_sse41_d1(uint32_t *out, __m128i Vec,
-                                          __m128i Prev) {
-  __m128i High16To32 = _mm_set_epi64x(0xFFFF0F0EFFFF0D0CLL,
-                                      0xFFFF0B0AFFFF0908LL);
-  // vec == [A B C D E F G H] (16 bit values)
-  __m128i Add = _mm_slli_si128(Vec, 2);             // [- A B C D E F G]
-  Prev = _mm_shuffle_epi32(Prev, BroadcastLastXMM); // [P P P P] (32-bit)
-  Vec = _mm_add_epi32(Vec, Add);                    // [A AB BC CD DE FG GH]
-  Add = _mm_slli_si128(Vec, 4);                     // [- - A AB BC CD DE EF]
-  Vec = _mm_add_epi32(Vec, Add);        // [A AB ABC ABCD BCDE CDEF DEFG EFGH]
-  __m128i V1 = _mm_cvtepu16_epi32(Vec); // [A AB ABC ABCD] (32-bit)
-  V1 = _mm_add_epi32(V1, Prev);         // [PA PAB PABC PABCD] (32-bit)
-  __m128i V2 =
-      _mm_shuffle_epi8(Vec, High16To32); // [BCDE CDEF DEFG EFGH] (32-bit)
-  V2 = _mm_add_epi32(V1, V2); // [PABCDE PABCDEF PABCDEFG PABCDEFGH] (32-bit)
-  svb_write_sse41(out, V1);
-  svb_write_sse41(out + 4, V2);
-  return V2;
+                                               __m128i Prev) {
+  const __m128i High16To32 = _mm_set_epi64x(0xFFFF0F0EFFFF0D0CLL,
+                                            0xFFFF0B0AFFFF0908LL);
+  // Vec == [A B C D E F G H] (16-bit lanes, each in [0, 255])
+  Vec = _mm_add_epi16(Vec, _mm_slli_si128(Vec, 2)); // [A AB BC CD DE EF FG GH]
+  Vec = _mm_add_epi16(Vec, _mm_slli_si128(Vec, 4)); // [A AB ABC ABCD BCDE CDEF DEFG EFGH]
+  __m128i V1 = _mm_cvtepu16_epi32(Vec);             // [A AB ABC ABCD]
+  __m128i V2 = _mm_add_epi32(V1, _mm_shuffle_epi8(Vec, High16To32)); // [ABCDE .. ABCDEFGH]
+  __m128i Sum = _mm_shuffle_epi32(V2, BroadcastLastXMM);             // [ABCDEFGH x 4]
+  svb_write_sse41(out, _mm_add_epi32(V1, Prev));
+  svb_write_sse41(out + 4, _mm_add_epi32(V2, Prev));
+  return _mm_add_epi32(Prev, Sum);
 }
 STREAMVBYTE_UNTARGET_REGION
 
@@ -169,24 +169,11 @@ static const uint8_t *svb_decode_sse41_d1_init(uint32_t *out,
         out += 32;
       }
     }
-    prev = out[-1];
+    prev = (uint32_t)_mm_cvtsi128_si32(Prev);
   }
   uint64_t consumedkeys = keybytes - (keybytes & 7);
   return svb_decode_scalar_d1_init(out, keyPtr + consumedkeys, dataPtr,
                                    count & 31, prev);
-}
-STREAMVBYTE_UNTARGET_REGION
-
-// Like svb_write_sse41_d1, but adds Prev last, so that the loop-carried
-// dependency is only a shuffle and an addition (used by the branchy decoder).
-STREAMVBYTE_TARGET_SSE41
-static inline __m128i svb_write_sse41_d1_short_chain(uint32_t *out, __m128i Vec,
-                                                     __m128i Prev) {
-  Vec = _mm_add_epi32(Vec, _mm_slli_si128(Vec, 4)); // [A AB BC CD]
-  Vec = _mm_add_epi32(Vec, _mm_slli_si128(Vec, 8)); // [A AB ABC ABCD]
-  Vec = _mm_add_epi32(Vec, _mm_shuffle_epi32(Prev, BroadcastLastXMM));
-  svb_write_sse41(out, Vec);
-  return Vec;
 }
 STREAMVBYTE_UNTARGET_REGION
 
@@ -219,7 +206,7 @@ static const uint8_t *svb_decode_sse41_d1_branchy(uint32_t *out,
     if (keys == ~UINT64_C(0)) { // 32 4-byte ints: no shuffle needed
       for (int i = 0; i < 8; i++) {
         Data = _mm_loadu_si128((const __m128i *)(dataPtr + 16 * i));
-        Prev = svb_write_sse41_d1_short_chain(out + 4 * i, Data, Prev);
+        Prev = svb_write_sse41_d1(out + 4 * i, Data, Prev);
       }
       dataPtr += 128;
       continue;
@@ -230,7 +217,7 @@ static const uint8_t *svb_decode_sse41_d1_branchy(uint32_t *out,
       keys >>= 8;
     }
   }
-  prev = (uint32_t)_mm_extract_epi32(Prev, 3);
+  prev = (uint32_t)_mm_cvtsi128_si32(Prev);
   return svb_decode_scalar_d1_init(out, keyPtr, dataPtr, count & 31, prev);
 }
 STREAMVBYTE_UNTARGET_REGION
