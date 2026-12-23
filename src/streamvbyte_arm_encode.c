@@ -55,4 +55,37 @@ static inline size_t streamvbyte_encode_quad(const uint32_t *__restrict__ in, ui
 
   return streamvbyte_encode4(inq, outData, outCode);
 }
+
+#ifdef STREAMVBYTE_IS_ARM64
+static inline size_t streamvbyte_encode8(uint32x4_t d0, uint32x4_t d1,
+                                         uint8_t *__restrict__ outData,
+                                         uint8_t *__restrict__ outKeys) {
+  // Packs four 2-bit lane codes in little-endian bytes [c0, c1, c2, c3] into
+  // bits 24..31: lower cross-terms occupy disjoint 2-bit slots (6, 12, 14, 18,
+  // 20, 22) with zero carry into bit 24; upper cross-terms wrap past bit 31.
+  const uint32_t concat_fwd = (1U << 6) | (1U << 12) | (1U << 18) | (1U << 24);
+
+  uint32x4_t c0 = vclzq_u32(d0);
+  uint32x4_t c1 = vclzq_u32(d1);
+  uint16x8_t u16 =
+      vuzp1q_u16(vreinterpretq_u16_u32(c0), vreinterpretq_u16_u32(c1));
+  uint8x8_t lanecodes = vqsub_u8(vdup_n_u8(3), vshrn_n_u16(u16, 3));
+  uint64_t lc64 = vget_lane_u64(vreinterpret_u64_u8(lanecodes), 0);
+
+  uint32_t code0 = ((uint32_t)lc64 * concat_fwd) >> 24;
+  uint32_t code1 = ((uint32_t)(lc64 >> 32) * concat_fwd) >> 24;
+
+  uint16_t keys16 = (uint16_t)(code0 | (code1 << 8));
+  memcpy(outKeys, &keys16, sizeof(keys16));
+
+  uint8x16_t shuf0 = vld1q_u8(&shuf_lut[(code0 & 0x3FU) * 16U]);
+  uint8x16_t shuf1 = vld1q_u8(&shuf_lut[(code1 & 0x3FU) * 16U]);
+  size_t len0 = len_lut[code0];
+  size_t len1 = len_lut[code1];
+
+  vst1q_u8(outData, vqtbl1q_u8(vreinterpretq_u8_u32(d0), shuf0));
+  vst1q_u8(outData + len0, vqtbl1q_u8(vreinterpretq_u8_u32(d1), shuf1));
+  return len0 + len1;
+}
+#endif
 #endif

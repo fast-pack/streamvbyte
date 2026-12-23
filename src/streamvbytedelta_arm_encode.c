@@ -30,17 +30,26 @@ static size_t streamvbyte_encode_neon_d1_init(const uint32_t *in,
     uint32x4_t d1 = neon_delta(raw1, Prev);
     Prev = raw1;
 
-    dataPtr += streamvbyte_encode4(d0, dataPtr, keyPtr);
-    dataPtr += streamvbyte_encode4(d1, dataPtr, keyPtr + 1);
+    dataPtr += streamvbyte_encode8(d0, d1, dataPtr, keyPtr);
 
     keyPtr += 2;
     in += 8;
   }
 
+  if (count & 4U) {
+    uint32x4_t raw = vld1q_u32(in);
+    uint32x4_t d = neon_delta(raw, Prev);
+    Prev = raw;
+
+    dataPtr += streamvbyte_encode4(d, dataPtr, keyPtr);
+    keyPtr += 1;
+    in += 4;
+  }
+
   // Extract last element for scalar tail
   prev = vgetq_lane_u32(Prev, 3);
   return (
-      size_t)(svb_encode_scalar_d1_init(in, keyPtr, dataPtr, count & 7, prev) -
+      size_t)(svb_encode_scalar_d1_init(in, keyPtr, dataPtr, count & 3U, prev) -
               out);
 }
 
