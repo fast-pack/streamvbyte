@@ -254,6 +254,66 @@ size_t streamvbyte_decode_0124_branchy(const uint8_t *in, uint32_t *out,
   return svb_decode_0124(in, out, count, true);
 }
 
+#if defined(STREAMVBYTE_IS_ARM64)
+static uint64_t svb_validate_0124_vector(const uint8_t *keyPtr, uint32_t vecs) {
+  static const uint8_t lut_vals[16] = {0, 1, 2, 4, 1, 2, 3, 5,
+                                       2, 3, 4, 6, 4, 5, 6, 8};
+  const uint8x16_t lut = vld1q_u8(lut_vals);
+  const uint8x16_t nibble_mask = vdupq_n_u8(0x0F);
+  uint64_t total = 0;
+
+  uint32_t remaining = vecs;
+  while (remaining > 0) {
+    // Each nibble adds at most 8 per vector, so 31 * 8 = 248 <= 255.
+    uint32_t chunk = remaining > 31U ? 31U : remaining;
+    uint8x16_t acc_lo = vdupq_n_u8(0);
+    uint8x16_t acc_hi = vdupq_n_u8(0);
+    for (uint32_t i = 0; i < chunk; i++) {
+      uint8x16_t k = vld1q_u8(keyPtr);
+      acc_lo = vaddq_u8(acc_lo, vqtbl1q_u8(lut, vandq_u8(k, nibble_mask)));
+      acc_hi = vaddq_u8(acc_hi, vqtbl1q_u8(lut, vshrq_n_u8(k, 4)));
+      keyPtr += 16;
+    }
+    total += (uint64_t)vaddlvq_u8(acc_lo) + (uint64_t)vaddlvq_u8(acc_hi);
+    remaining -= chunk;
+  }
+
+  return total;
+}
+#elif defined(STREAMVBYTE_X64)
+STREAMVBYTE_TARGET_SSE41
+static uint64_t svb_validate_0124_sse41(const uint8_t *keyPtr, uint32_t vecs) {
+  const __m128i lut =
+      _mm_setr_epi8(0, 1, 2, 4, 1, 2, 3, 5, 2, 3, 4, 6, 4, 5, 6, 8);
+  const __m128i nibble_mask = _mm_set1_epi8(0x0F);
+  const __m128i zero = _mm_setzero_si128();
+  __m128i total = zero;
+
+  uint32_t remaining = vecs;
+  while (remaining > 0) {
+    // Each nibble adds at most 8 per vector, so 31 * 8 = 248 <= 255.
+    uint32_t chunk = remaining > 31U ? 31U : remaining;
+    __m128i acc_lo = zero;
+    __m128i acc_hi = zero;
+    for (uint32_t i = 0; i < chunk; i++) {
+      __m128i k = _mm_loadu_si128((const __m128i *)keyPtr);
+      __m128i lo = _mm_and_si128(k, nibble_mask);
+      __m128i hi = _mm_and_si128(_mm_srli_epi16(k, 4), nibble_mask);
+      acc_lo = _mm_add_epi8(acc_lo, _mm_shuffle_epi8(lut, lo));
+      acc_hi = _mm_add_epi8(acc_hi, _mm_shuffle_epi8(lut, hi));
+      keyPtr += 16;
+    }
+    total = _mm_add_epi64(total, _mm_sad_epu8(acc_lo, zero));
+    total = _mm_add_epi64(total, _mm_sad_epu8(acc_hi, zero));
+    remaining -= chunk;
+  }
+
+  return (uint64_t)_mm_cvtsi128_si64(total) +
+         (uint64_t)_mm_cvtsi128_si64(_mm_srli_si128(total, 8));
+}
+STREAMVBYTE_UNTARGET_REGION
+#endif
+
 bool streamvbyte_validate_stream_0124(const uint8_t *in, size_t inCount,
                                       uint32_t outCount) {
   if (inCount == 0 || outCount == 0)
@@ -272,6 +332,22 @@ bool streamvbyte_validate_stream_0124(const uint8_t *in, size_t inCount,
   // Accumulate the key sizes in a wider type to avoid overflow
   const uint8_t *keyPtr = in;
   uint64_t encodedSize = 0;
+
+#if defined(STREAMVBYTE_IS_ARM64)
+  if (outCount >= 64) {
+    uint32_t vecs = outCount / 64;
+    encodedSize = svb_validate_0124_vector(keyPtr, vecs);
+    keyPtr += (size_t)vecs * 16;
+    outCount &= 63;
+  }
+#elif defined(STREAMVBYTE_X64)
+  if (outCount >= 64 && streamvbyte_sse41()) {
+    uint32_t vecs = outCount / 64;
+    encodedSize = svb_validate_0124_sse41(keyPtr, vecs);
+    keyPtr += (size_t)vecs * 16;
+    outCount &= 63;
+  }
+#endif
 
   // Give the compiler a hint that it can avoid branches in the inner loop
   for (uint32_t c = 0; c < outCount / 4; c++) {

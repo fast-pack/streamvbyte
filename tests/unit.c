@@ -4541,6 +4541,102 @@ fail:
   return -1;
 }
 
+static bool validatecheck(const uint8_t *keys, uint32_t outCount, bool is0124) {
+  size_t keyLen = outCount / 4 + ((outCount & 3) ? 1 : 0);
+  size_t expected = keyLen;
+  for (uint32_t i = 0; i < outCount; i++) {
+    uint8_t code = (keys[i / 4] >> (2U * (i & 3U))) & 0x3U;
+    expected += is0124 ? ((1U << code) >> 1) : (code + 1U);
+  }
+  bool (*fn)(const uint8_t *, size_t, uint32_t) =
+      is0124 ? streamvbyte_validate_stream_0124 : streamvbyte_validate_stream;
+  return fn(keys, expected, outCount) && !fn(keys, expected + 1, outCount) &&
+         (expected == 0 || !fn(keys, expected - 1, outCount));
+}
+
+static int validatestreamtests(void) {
+  static const uint32_t shortCounts[] = {1, 4, 64, 65};
+  static const uint32_t chunks[] = {30, 31, 32, 41, 42, 43, 62, 63, 84, 85};
+  uint8_t fallback[86 * 16];
+  size_t pageSize = 0;
+  uint8_t *page = guardedpage(&pageSize);
+  uint8_t *bufEnd = (page && pageSize >= sizeof(fallback))
+                        ? (page + pageSize)
+                        : (fallback + sizeof(fallback));
+  int result = 0;
+
+  for (int mode = 0; mode < 2 && result == 0; mode++) {
+    bool is0124 = (mode != 0);
+    bool (*fn)(const uint8_t *, size_t, uint32_t) =
+        is0124 ? streamvbyte_validate_stream_0124 : streamvbyte_validate_stream;
+    if (!fn(NULL, 0, 0) || fn(NULL, 0, 1) || fn(NULL, 1, 0) ||
+        fn(NULL, 0, 64)) {
+      printf("[validate] null/zero failed is0124=%d\n", mode);
+      result = -1;
+      break;
+    }
+    for (size_t i = 0; i < sizeof(shortCounts) / sizeof(shortCounts[0]); i++) {
+      uint32_t n = shortCounts[i];
+      size_t keyLen = n / 4 + ((n & 3) ? 1 : 0);
+      uint8_t *keys = bufEnd - keyLen;
+      memset(keys, 0, keyLen);
+      if (fn(keys, keyLen - 1, n)) {
+        printf("[validate] short inCount failed n=%u is0124=%d\n",
+               (unsigned)n, mode);
+        result = -1;
+        break;
+      }
+    }
+    for (uint32_t n = 0; n <= 67 && result == 0; n++) {
+      size_t keyLen = n / 4 + ((n & 3) ? 1 : 0);
+      uint8_t *keys = bufEnd - keyLen;
+      for (int p = 0; p < 3 && result == 0; p++) {
+        for (size_t i = 0; i < keyLen; i++)
+          keys[i] = (p == 0) ? 0x00
+                    : (p == 1) ? 0xFF
+                               : (uint8_t)(i * 73U + n * 19U + 0x5AU);
+        if (n & 3U) keys[keyLen - 1] |= (uint8_t)(0xFFU << (2U * (n & 3U)));
+        if (!validatecheck(keys, n, is0124)) {
+          printf("[validate] sweep failed n=%u p=%d is0124=%d\n",
+                 (unsigned)n, p, mode);
+          result = -1;
+        }
+      }
+    }
+    if (result == 0) {
+      uint8_t *allKeys = bufEnd - 256;
+      for (size_t i = 0; i < 256; i++) allKeys[i] = (uint8_t)i;
+      if (!validatecheck(allKeys, 1024, is0124)) {
+        printf("[validate] all256 failed is0124=%d\n", mode);
+        result = -1;
+      }
+    }
+    for (size_t i = 0; i < sizeof(chunks) / sizeof(chunks[0]) && result == 0; i++) {
+      for (uint32_t rem = 0; rem <= 3 && result == 0; rem += 3) {
+        uint32_t n = chunks[i] * 64U + rem;
+        size_t keyLen = n / 4 + ((n & 3) ? 1 : 0);
+        uint8_t *keys = bufEnd - keyLen;
+        memset(keys, 0xFF, keyLen);
+        if (!validatecheck(keys, n, is0124)) {
+          printf("[validate] chunk failed n=%u is0124=%d\n", (unsigned)n, mode);
+          result = -1;
+        }
+      }
+    }
+    for (size_t off = 0; off < 16 && result == 0; off++) {
+      uint8_t *keys = bufEnd - 32 - off;
+      for (size_t i = 0; i < 32; i++) keys[i] = (uint8_t)(i * 17U + off);
+      if (!validatecheck(keys, 128, is0124)) {
+        printf("[validate] align failed off=%zu is0124=%d\n", off, mode);
+        result = -1;
+      }
+    }
+  }
+
+  if (page) freeguardedpage(page, pageSize);
+  return result;
+}
+
 int main(void) {
   if (!unpaddedtests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (!branchytests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
@@ -4570,6 +4666,7 @@ int main(void) {
   if (zigzagfixturestests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (zigzaglengthtests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (compressedbytestests0124() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
+  if (validatestreamtests() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
   printf("Code looks good.\n");
   if (isLittleEndian()) {
     printf("And you have a little endian architecture.\n");

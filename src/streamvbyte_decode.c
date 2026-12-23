@@ -169,7 +169,19 @@ bool streamvbyte_validate_stream(const uint8_t *in, size_t inCount,
   uint64_t encodedSize = 0;
 
 #if defined(STREAMVBYTE_IS_ARM64)
-  encodedSize = svb_validate_vector(&keyPtr, &outCount);
+  if (outCount >= 64) {
+    uint32_t vecs = outCount / 64;
+    encodedSize = svb_validate_vector(keyPtr, vecs);
+    keyPtr += (size_t)vecs * 16;
+    outCount &= 63;
+  }
+#elif defined(STREAMVBYTE_X64)
+  if (outCount >= 64 && streamvbyte_sse41()) {
+    uint32_t vecs = outCount / 64;
+    encodedSize = svb_validate_sse41(keyPtr, vecs);
+    keyPtr += (size_t)vecs * 16;
+    outCount &= 63;
+  }
 #endif
 
   // Give the compiler a hint that it can avoid branches in the inner loop
