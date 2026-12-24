@@ -10,6 +10,7 @@
 // contributed by aqrit
 
 static size_t svb_data_bytes_scalar(const uint32_t* in, uint32_t length);
+static size_t svb_data_bytes_0124_scalar(const uint32_t* in, uint32_t length);
 
 STREAMVBYTE_TARGET_SSE41
 static inline size_t svb_control_SSE41 (__m128i lo, __m128i hi) {
@@ -48,6 +49,71 @@ static size_t svb_data_bytes_SSE41 (const uint32_t* in, uint32_t count) {
 
     dataLen += svb_data_bytes_scalar(in, count & 7);
     return dataLen;
+}
+STREAMVBYTE_UNTARGET_REGION
+
+// Data bytes of in[0..length-1] in the 0,1,2,4-byte format. Clamping bytes to
+// {0,1} and packing 16-bit halves maps each uint32_t to:
+//   0 -> 0x0000, 1..0xFF -> 0x0001, 0x100..0xFFFF -> 0x00FF, >=0x10000 -> >=0x0100.
+// Clamping bytes to 0x0102 then 16-bit lanes to 4 gives widths {0,1,2,4}.
+// Flush every 8191 iterations (8191 * 4 = 32764 <= INT16_MAX) before pmaddwd.
+STREAMVBYTE_TARGET_SSE41
+static size_t svb_data_bytes_0124_SSE41(const uint32_t *in, uint32_t length) {
+    if (length < 8U) {
+        return svb_data_bytes_0124_scalar(in, length);
+    }
+
+    const __m128i ones = _mm_set1_epi8(1);
+    const __m128i mask_0102 = _mm_set1_epi16(0x0102);
+    const __m128i fours = _mm_set1_epi16(4);
+    const __m128i ones16 = _mm_set1_epi16(1);
+    const __m128i zero = _mm_setzero_si128();
+    const uint32_t limit16 = length & ~15U;
+    const uint32_t limit8 = length & ~7U;
+    const uint32_t chunk_elems = 8191U * 16U;
+    __m128i total64 = zero;
+    uint32_t i = 0;
+
+    while (i < limit16) {
+        const uint32_t rem = limit16 - i;
+        const uint32_t chunk = rem > chunk_elems ? chunk_elems : rem;
+        const uint32_t chunk_end = i + chunk;
+        __m128i acc0 = zero;
+        __m128i acc1 = zero;
+
+        for (; i < chunk_end; i += 16U) {
+            __m128i m0 = _mm_min_epu8(_mm_loadu_si128((const __m128i *)(in + i)), ones);
+            __m128i m1 = _mm_min_epu8(_mm_loadu_si128((const __m128i *)(in + i + 4U)), ones);
+            __m128i m2 = _mm_min_epu8(_mm_loadu_si128((const __m128i *)(in + i + 8U)), ones);
+            __m128i m3 = _mm_min_epu8(_mm_loadu_si128((const __m128i *)(in + i + 12U)), ones);
+
+            __m128i p0 = _mm_min_epu16(_mm_min_epu8(_mm_packus_epi16(m0, m1), mask_0102), fours);
+            __m128i p1 = _mm_min_epu16(_mm_min_epu8(_mm_packus_epi16(m2, m3), mask_0102), fours);
+
+            acc0 = _mm_add_epi16(acc0, p0);
+            acc1 = _mm_add_epi16(acc1, p1);
+        }
+
+        __m128i s32 = _mm_add_epi32(_mm_madd_epi16(acc0, ones16),
+                                    _mm_madd_epi16(acc1, ones16));
+        total64 = _mm_add_epi64(total64, _mm_unpacklo_epi32(s32, zero));
+        total64 = _mm_add_epi64(total64, _mm_unpackhi_epi32(s32, zero));
+    }
+
+    if (i < limit8) {
+        __m128i m0 = _mm_min_epu8(_mm_loadu_si128((const __m128i *)(in + i)), ones);
+        __m128i m1 = _mm_min_epu8(_mm_loadu_si128((const __m128i *)(in + i + 4U)), ones);
+        __m128i p0 = _mm_min_epu16(_mm_min_epu8(_mm_packus_epi16(m0, m1), mask_0102), fours);
+        __m128i s32 = _mm_madd_epi16(p0, ones16);
+        total64 = _mm_add_epi64(total64, _mm_unpacklo_epi32(s32, zero));
+        total64 = _mm_add_epi64(total64, _mm_unpackhi_epi32(s32, zero));
+        i += 8U;
+    }
+
+    const uint64_t sum =
+        (uint64_t)_mm_cvtsi128_si64(total64) +
+        (uint64_t)_mm_cvtsi128_si64(_mm_srli_si128(total64, 8));
+    return (size_t)sum + svb_data_bytes_0124_scalar(in + i, length - i);
 }
 STREAMVBYTE_UNTARGET_REGION
 
