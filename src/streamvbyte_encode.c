@@ -207,14 +207,19 @@ size_t streamvbyte_encode(const uint32_t *in, uint32_t count, uint8_t *out) {
 
 #if defined(STREAMVBYTE_IS_ARM64)
 
-  uint32_t count_quads = count / 4;
-  count -= 4 * count_quads;
-
-  for (uint32_t c = 0; c < count_quads; c++) {
+  const uint32_t *end = in + (count & ~7U);
+  while (in != end) {
+    dataPtr +=
+        streamvbyte_encode8(vld1q_u32(in), vld1q_u32(in + 4), dataPtr, keyPtr);
+    keyPtr += 2;
+    in += 8;
+  }
+  if (count & 4U) {
     dataPtr += streamvbyte_encode_quad(in, dataPtr, keyPtr);
-    keyPtr++;
+    keyPtr += 1;
     in += 4;
   }
+  count &= 3U;
 
 #endif
 

@@ -75,7 +75,7 @@ static const uint8_t shuf_lut[64*16] = {
 };
 #endif
 
-#ifdef STREAMVBYTE_X64
+#if defined(STREAMVBYTE_X64) || defined(STREAMVBYTE_ARM)
 static const uint8_t len_lut[256] = {
 	 4,  5,  6,  7,  5,  6,  7,  8,  6,  7,  8,  9,  7,  8,  9, 10,
 	 5,  6,  7,  8,  6,  7,  8,  9,  7,  8,  9, 10,  8,  9, 10, 11,

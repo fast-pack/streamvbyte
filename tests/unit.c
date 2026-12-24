@@ -4637,7 +4637,115 @@ static int validatestreamtests(void) {
   return result;
 }
 
+static bool encode8tests(void) {
+  static const uint32_t lo[4] = {0U, 0x100U, 0x10000U, 0x1000000U};
+  static const uint32_t hi[4] = {0xFFU, 0xFFFFU, 0xFFFFFFU, UINT32_MAX};
+  uint32_t in[64], din[64], inTmp[68], dec[64];
+  uint8_t out[64 * 5 + STREAMVBYTE_PADDING + 16];
+
+  // Exhaustive 256 x 256 consecutive quad pairs for encode and delta_encode.
+  for (uint32_t k0 = 0U; k0 < 256U; k0++) {
+    for (uint32_t k1 = 0U; k1 < 256U; k1++) {
+      const uint32_t *vals = ((k0 ^ k1) & 1U) ? hi : lo;
+      uint32_t prev = 0xDEADBEEFU;
+      uint32_t acc = prev;
+      size_t expected = 2U;
+      for (uint32_t i = 0U; i < 8U; i++) {
+        uint32_t code = (((i < 4U) ? k0 : k1) >> (2U * (i & 3U))) & 3U;
+        uint32_t v = vals[code];
+        in[i] = v;
+        acc += v;
+        din[i] = acc;
+        expected += (size_t)(code + 1U);
+      }
+      memset(out, 0xAA, expected + STREAMVBYTE_PADDING);
+      memset(dec, 0x55, 8U * sizeof(uint32_t));
+      size_t n1 = streamvbyte_encode(in, 8U, out);
+      if (n1 != expected || out[0] != (uint8_t)k0 || out[1] != (uint8_t)k1 ||
+          !streamvbyte_validate_stream(out, n1, 8U) ||
+          streamvbyte_decode(out, dec, 8U) != n1 ||
+          memcmp(in, dec, 8U * sizeof(uint32_t)) != 0) {
+        printf("[encode8] enc mismatch k0=0x%02x k1=0x%02x\n", k0, k1);
+        return false;
+      }
+      memset(out, 0xAA, expected + STREAMVBYTE_PADDING);
+      memset(dec, 0x55, 8U * sizeof(uint32_t));
+      size_t n2 = streamvbyte_delta_encode(din, 8U, out, prev);
+      if (n2 != expected || out[0] != (uint8_t)k0 || out[1] != (uint8_t)k1 ||
+          !streamvbyte_validate_stream(out, n2, 8U) ||
+          streamvbyte_delta_decode(out, dec, 8U, prev) != n2 ||
+          memcmp(din, dec, 8U * sizeof(uint32_t)) != 0) {
+        printf("[encode8] delta mismatch k0=0x%02x k1=0x%02x\n", k0, k1);
+        return false;
+      }
+    }
+  }
+
+  // Zero-length NULL checks, tail boundaries (1..35, 64), alignment, guard pages.
+  if (streamvbyte_encode(NULL, 0U, NULL) != 0U ||
+      streamvbyte_delta_encode(NULL, 0U, NULL, UINT32_MAX) != 0U) {
+    printf("[encode8] zero-length check failed\n");
+    return false;
+  }
+  size_t inPageSize = 0, outPageSize = 0;
+  uint8_t *inPage = guardedpage(&inPageSize);
+  uint8_t *outPage = guardedpage(&outPageSize);
+  if (!inPage || !outPage || inPageSize < sizeof(inTmp) ||
+      outPageSize < sizeof(out)) {
+    if (inPage) freeguardedpage(inPage, inPageSize);
+    if (outPage) freeguardedpage(outPage, outPageSize);
+    inPage = outPage = NULL;
+  }
+  bool ok = true;
+  for (uint32_t n = 1U; n <= 64U && ok; n++) {
+    if (n > 35U && n != 64U) continue;
+    for (uint32_t pat = 0U; pat < 3U && ok; pat++) {
+      uint32_t acc = UINT32_MAX;
+      for (uint32_t i = 0U; i < n; i++) {
+        uint32_t v = (pat == 0U) ? 0U : (pat == 1U) ? UINT32_MAX : (lo[i & 3U] + (i & 7U));
+        in[i] = v;
+        acc += v;
+        din[i] = acc;
+      }
+      size_t exact = streamvbyte_compressedbytes(in, n);
+      for (size_t off = 0U; off < 16U && ok; off++) {
+        size_t inPad = off & 3U;
+        uint32_t *inBuf = inPage ? ((uint32_t *)(inPage + inPageSize) - n - inPad)
+                                 : (inTmp + inPad);
+        uint8_t *outBuf = outPage ? (outPage + outPageSize - exact - STREAMVBYTE_PADDING - off)
+                                  : (out + off);
+        memcpy(inBuf, in, (size_t)n * sizeof(uint32_t));
+        memset(outBuf, 0xAA, exact + STREAMVBYTE_PADDING);
+        memset(dec, 0x55, (size_t)n * sizeof(uint32_t));
+        size_t n1 = streamvbyte_encode(inBuf, n, outBuf);
+        if (n1 != exact || !streamvbyte_validate_stream(outBuf, n1, n) ||
+            streamvbyte_decode(outBuf, dec, n) != n1 ||
+            memcmp(in, dec, (size_t)n * sizeof(uint32_t)) != 0) {
+          printf("[encode8] enc guard/align fail n=%u pat=%u off=%zu\n", n, pat, off);
+          ok = false;
+          break;
+        }
+        memcpy(inBuf, din, (size_t)n * sizeof(uint32_t));
+        memset(outBuf, 0xAA, exact + STREAMVBYTE_PADDING);
+        memset(dec, 0x55, (size_t)n * sizeof(uint32_t));
+        size_t n2 = streamvbyte_delta_encode(inBuf, n, outBuf, UINT32_MAX);
+        if (n2 != exact || !streamvbyte_validate_stream(outBuf, n2, n) ||
+            streamvbyte_delta_decode(outBuf, dec, n, UINT32_MAX) != n2 ||
+            memcmp(din, dec, (size_t)n * sizeof(uint32_t)) != 0) {
+          printf("[encode8] delta guard/align fail n=%u pat=%u off=%zu\n", n, pat, off);
+          ok = false;
+          break;
+        }
+      }
+    }
+  }
+  if (inPage) freeguardedpage(inPage, inPageSize);
+  if (outPage) freeguardedpage(outPage, outPageSize);
+  return ok;
+}
+
 int main(void) {
+  if (!encode8tests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (!unpaddedtests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (!branchytests()) { printf("tests failed.\n"); return EXIT_FAILURE; }
   if (test_decode_uniform_keys() == -1) { printf("tests failed.\n"); return EXIT_FAILURE; }
